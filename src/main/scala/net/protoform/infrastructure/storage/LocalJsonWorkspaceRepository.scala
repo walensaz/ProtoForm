@@ -215,6 +215,9 @@ class LocalJsonWorkspaceRepository(
     s.clientKeyPath.foreach(v => obj.addProperty("clientKeyPath", v))
     s.protocPath.foreach(v => obj.addProperty("protocPath", v))
     obj.add("protoIncludeDirs", serializeStringArray(s.protoIncludeDirs))
+    s.lastProtoDir.foreach(v => obj.addProperty("lastProtoDir", v))
+    obj.add("lastProtoFiles", serializeStringArray(s.lastProtoFiles))
+    s.lastDescriptorDir.foreach(v => obj.addProperty("lastDescriptorDir", v))
     obj.addProperty("editorFontSize", s.editorFontSize)
     obj.addProperty("windowWidth", s.windowWidth)
     obj.addProperty("windowHeight", s.windowHeight)
@@ -229,6 +232,9 @@ class LocalJsonWorkspaceRepository(
     obj.addProperty("activeNavSection", s.activeNavSection)
     obj.addProperty("showResponsePane", s.showResponsePane)
     obj.addProperty("showAdvancedActions", s.showAdvancedActions)
+    obj.addProperty("smoothScrolling", s.smoothScrolling)
+    obj.addProperty("checkForUpdatesOnStartup", s.checkForUpdatesOnStartup)
+    s.skippedUpdateVersion.foreach(v => obj.addProperty("skippedUpdateVersion", v))
     obj.add("requestTabOrder", serializeStringArray(s.requestTabOrder))
     obj.add("responseTabOrder", serializeStringArray(s.responseTabOrder))
     obj.add("navTabOrder", serializeStringArray(s.navTabOrder))
@@ -405,6 +411,9 @@ class LocalJsonWorkspaceRepository(
           clientKeyPath = optString(s, "clientKeyPath").filter(_.nonEmpty),
           protocPath = optString(s, "protocPath").filter(_.nonEmpty),
           protoIncludeDirs = parseStringArray(optArray(s, "protoIncludeDirs")).getOrElse(defaults.protoIncludeDirs),
+          lastProtoDir = optString(s, "lastProtoDir").filter(_.nonEmpty),
+          lastProtoFiles = parseStringArray(optArray(s, "lastProtoFiles")).getOrElse(defaults.lastProtoFiles),
+          lastDescriptorDir = optString(s, "lastDescriptorDir").filter(_.nonEmpty),
           editorFontSize = optInt(s, "editorFontSize").getOrElse(defaults.editorFontSize),
           windowWidth = optDouble(s, "windowWidth").getOrElse(defaults.windowWidth),
           windowHeight = optDouble(s, "windowHeight").getOrElse(defaults.windowHeight),
@@ -417,6 +426,9 @@ class LocalJsonWorkspaceRepository(
           activeNavSection = optString(s, "activeNavSection").filter(_.nonEmpty).getOrElse(defaults.activeNavSection),
           showResponsePane = optBool(s, "showResponsePane").getOrElse(defaults.showResponsePane),
           showAdvancedActions = optBool(s, "showAdvancedActions").getOrElse(defaults.showAdvancedActions),
+          smoothScrolling = optBool(s, "smoothScrolling").getOrElse(defaults.smoothScrolling),
+          checkForUpdatesOnStartup = optBool(s, "checkForUpdatesOnStartup").getOrElse(defaults.checkForUpdatesOnStartup),
+          skippedUpdateVersion = optString(s, "skippedUpdateVersion").filter(_.nonEmpty),
           requestTabOrder = parseStringArray(optArray(s, "requestTabOrder")).filter(_.nonEmpty).getOrElse(defaults.requestTabOrder),
           responseTabOrder = parseStringArray(optArray(s, "responseTabOrder")).filter(_.nonEmpty).getOrElse(defaults.responseTabOrder),
           navTabOrder = parseStringArray(optArray(s, "navTabOrder")).filter(_.nonEmpty).getOrElse(defaults.navTabOrder)

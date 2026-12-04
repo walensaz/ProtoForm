@@ -211,7 +211,14 @@ class TargetBarControl(
   def triggerLoadDescriptorSet(): Unit = {
     val chooser = new FileChooser()
     chooser.setTitle("Load Protobuf FileDescriptorSet (.desc / .binpb / .pb)")
+    workspaceService.getSettings.lastDescriptorDir.foreach { dirStr =>
+      val dir = new java.io.File(dirStr)
+      if (dir.exists() && dir.isDirectory) chooser.setInitialDirectory(dir)
+    }
     Option(chooser.showOpenDialog(getScene.getWindow)).foreach { file =>
+      Option(file.getParent).foreach { parentDir =>
+        workspaceService.updateSettings(workspaceService.getSettings.copy(lastDescriptorDir = Some(parentDir)))
+      }
       schemaService.loadDescriptorSet(file.toPath) match {
         case Right(services) =>
           currentEndpointTarget.foreach(t => appState.activeTarget.set(Some(t)))
@@ -228,9 +235,22 @@ class TargetBarControl(
 
   def triggerLoadProtoFiles(): Unit = {
     val settings = workspaceService.getSettings
-    ProtoImportDialog.show(settings.protoIncludeDirs, settings.protocPath).foreach { req =>
+    ProtoImportDialog.show(
+      initialProtoFiles = settings.lastProtoFiles,
+      initialIncludeDirs = settings.protoIncludeDirs,
+      initialDirectory = settings.lastProtoDir,
+      protocExecutable = settings.protocPath
+    ).foreach { req =>
       val includeStrings = req.includeDirs.map(_.toString).distinct
-      workspaceService.updateSettings(workspaceService.getSettings.copy(protoIncludeDirs = includeStrings))
+      val fileStrings = req.protoFiles.map(_.toString).distinct
+      val lastDirOpt = req.lastUsedDir.map(_.toString).orElse(settings.lastProtoDir)
+      workspaceService.updateSettings(
+        workspaceService.getSettings.copy(
+          protoIncludeDirs = includeStrings,
+          lastProtoFiles = fileStrings,
+          lastProtoDir = lastDirOpt
+        )
+      )
       schemaService.loadProtoFiles(req.protoFiles, req.includeDirs, settings.protocPath) match {
         case Right(services) =>
           currentEndpointTarget.foreach(t => appState.activeTarget.set(Some(t)))
@@ -243,6 +263,8 @@ class TargetBarControl(
           appState.statusText.set(s"Loaded ${services.size} services from $labelName$suffix")
         case Left(err) =>
           CustomDialogStage.showErrorAlert("Proto Compile Failed", err.message)
+          // Bring user right back to the dialog with their preserved files, roots, and directory
+          triggerLoadProtoFiles()
       }
     }
   }

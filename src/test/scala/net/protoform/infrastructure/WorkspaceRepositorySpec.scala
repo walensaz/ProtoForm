@@ -174,11 +174,17 @@ class WorkspaceRepositorySpec extends AnyFunSuite with Matchers {
           clientKeyPath = Some("/certs/client.key"),
           protocPath = Some("/usr/local/bin/protoc"),
           protoIncludeDirs = List("/workspace/protos", "/third_party/protos"),
+          lastProtoDir = Some("/workspace/protos/orders"),
+          lastProtoFiles = List("/workspace/protos/orders/order.proto"),
+          lastDescriptorDir = Some("/workspace/schemas"),
           splitDividerPositions = List(0.28, 0.58),
           requestResponseVertical = true,
           showNavPane = true,
           activeNavSection = "templates",
           showAdvancedActions = true,
+          smoothScrolling = false,
+          checkForUpdatesOnStartup = false,
+          skippedUpdateVersion = Some("v1.2.0"),
           requestTabOrder = List("json", "form"),
           responseTabOrder = List("auth", "resp-body", "resp-headers", "resp-stream"),
           navTabOrder = List("templates", "services", "history")
@@ -215,11 +221,17 @@ class WorkspaceRepositorySpec extends AnyFunSuite with Matchers {
       loaded.settings.clientKeyPath shouldBe Some("/certs/client.key")
       loaded.settings.protocPath shouldBe Some("/usr/local/bin/protoc")
       loaded.settings.protoIncludeDirs shouldBe List("/workspace/protos", "/third_party/protos")
+      loaded.settings.lastProtoDir shouldBe Some("/workspace/protos/orders")
+      loaded.settings.lastProtoFiles shouldBe List("/workspace/protos/orders/order.proto")
+      loaded.settings.lastDescriptorDir shouldBe Some("/workspace/schemas")
       loaded.settings.splitDividerPositions shouldBe List(0.28, 0.58)
       loaded.settings.requestResponseVertical shouldBe true
       loaded.settings.showNavPane shouldBe true
       loaded.settings.activeNavSection shouldBe "templates"
       loaded.settings.showAdvancedActions shouldBe true
+      loaded.settings.smoothScrolling shouldBe false
+      loaded.settings.checkForUpdatesOnStartup shouldBe false
+      loaded.settings.skippedUpdateVersion shouldBe Some("v1.2.0")
       loaded.settings.requestTabOrder shouldBe List("json", "form")
       loaded.settings.responseTabOrder shouldBe List("auth", "resp-body", "resp-headers", "resp-stream")
       loaded.settings.navTabOrder shouldBe List("templates", "services", "history")

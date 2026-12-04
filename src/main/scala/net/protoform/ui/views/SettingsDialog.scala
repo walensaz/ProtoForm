@@ -132,6 +132,14 @@ object SettingsDialog {
     advancedActionsToggle.setSelected(currentSettings.showAdvancedActions)
     addRow(uiGroup, "Show Advanced Toolbar Actions", "Pin secondary actions (Fill Defaults, Save Template, grpcurl, Diff, Pin, Health, .desc/.proto) inline instead of inside overflow menus.", "advanced compact minimal toolbar buttons overflow", advancedActionsToggle)
 
+    val smoothScrollToggle = new ToggleSwitch()
+    smoothScrollToggle.setSelected(currentSettings.smoothScrolling)
+    addRow(uiGroup, "Smooth Inertial Scrolling", "Enable macOS-style momentum deceleration on JSON editors and scrollable panels when native trackpad inertia is unavailable.", "smooth scroll momentum inertia trackpad macos physics", smoothScrollToggle)
+
+    val checkUpdatesToggle = new ToggleSwitch()
+    checkUpdatesToggle.setSelected(currentSettings.checkForUpdatesOnStartup)
+    addRow(uiGroup, "Check for Updates on Startup", "Perform a read-only check against GitHub Releases on startup and show a subtle status-bar pill when a newer version is available. Never downloads or installs automatically.", "update release version github changelog notify", checkUpdatesToggle)
+
     val resetLayoutBtn = new Button("Reset Layout", FontIcon.of(Feather.ROTATE_CCW, 12))
     resetLayoutBtn.getStyleClass.addAll("small", "subtle", "interactive-hand")
     resetLayoutBtn.setMinWidth(Region.USE_PREF_SIZE)
@@ -277,6 +285,7 @@ object SettingsDialog {
 
     val scroll = new ScrollPane(new VBox(10, sectionsContainer, emptySearchLbl))
     scroll.setFitToWidth(true)
+    net.protoform.ui.util.SmoothScrollSupport.install(scroll)
     VBox.setVgrow(scroll, Priority.ALWAYS)
 
     val applyFilters = () => {
@@ -354,6 +363,8 @@ object SettingsDialog {
         showNavPane = showNavToggle.isSelected,
         showResponsePane = showRespToggle.isSelected,
         showAdvancedActions = advancedActionsToggle.isSelected,
+        smoothScrolling = smoothScrollToggle.isSelected,
+        checkForUpdatesOnStartup = checkUpdatesToggle.isSelected,
         requestDeadlineSeconds = deadline,
         reflectionTimeoutSeconds = reflTimeout,
         maxInboundMessageMb = maxMb,
@@ -383,6 +394,8 @@ object SettingsDialog {
       showNavToggle.selectedProperty(),
       showRespToggle.selectedProperty(),
       advancedActionsToggle.selectedProperty(),
+      smoothScrollToggle.selectedProperty(),
+      checkUpdatesToggle.selectedProperty(),
       gzipToggle.selectedProperty(),
       insecureTlsToggle.selectedProperty()
     ).foreach(_.addListener((_, _, _) => refreshDirtyState()))

@@ -16,7 +16,7 @@ import net.protoform.ports.rpc.ActiveClientStream
 import net.protoform.ui.editor.JsonEditorPane
 import net.protoform.ui.forms.DynamicFormView
 import net.protoform.ui.state.{AppState, WorkbenchTabSession}
-import net.protoform.ui.util.{CustomDialogStage, TabDragSupport}
+import net.protoform.ui.util.{CustomDialogStage, SmoothScrollSupport, TabDragSupport}
 import org.kordamp.ikonli.feather.Feather
 import org.kordamp.ikonli.javafx.FontIcon
 
@@ -287,6 +287,7 @@ class RequestPane(
   val formScrollPane = new ScrollPane(formContainer)
   formScrollPane.setFitToWidth(true)
   formScrollPane.setFitToHeight(true)
+  SmoothScrollSupport.install(formScrollPane)
 
   val emptyMethodIcon = FontIcon.of(Feather.TERMINAL, 24)
   emptyMethodIcon.getStyleClass.add("empty-state-icon")

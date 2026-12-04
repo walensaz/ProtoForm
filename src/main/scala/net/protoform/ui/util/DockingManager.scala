@@ -1,6 +1,6 @@
 package net.protoform.ui.util
 
-import javafx.scene.Node
+import javafx.scene.{Node, Scene}
 import javafx.scene.control.{Button, Tooltip}
 import javafx.stage.Stage
 import org.kordamp.ikonli.feather.Feather
@@ -13,7 +13,15 @@ class DockingManager(
 
   def isFloating: Boolean = floatingStage.exists(_.isShowing)
 
-  def popOut(title: String, content: Node, width: Double = 680, height: Double = 740): Unit = {
+  def bringToFront(): Unit = floatingStage.foreach(_.toFront())
+
+  def popOut(
+    title: String,
+    content: Node,
+    width: Double = 680,
+    height: Double = 740,
+    onSceneReady: Scene => Unit = _ => ()
+  ): Unit = {
     if (isFloating) {
       floatingStage.foreach(_.toFront())
       return
@@ -36,6 +44,7 @@ class DockingManager(
       headerExtraRight = Some(redockBtn),
       onCloseRequested = Some(_ => closeAndRedock())
     )
+    Option(stage.getScene).foreach(onSceneReady)
 
     redockBtn.setOnAction(_ => closeAndRedock())
     stage.setOnHidden { _ =>

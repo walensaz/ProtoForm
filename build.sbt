@@ -1,5 +1,5 @@
 ThisBuild / scalaVersion := "3.3.7"
-ThisBuild / version      := "1.0.0"
+ThisBuild / version      := "1.1.0"
 ThisBuild / organization := "net.protoform"
 
 val javafxVersion   = "25.0.5"
@@ -7,6 +7,7 @@ val atlantafxVersion = "2.1.0"
 val richtextfxVersion = "0.11.7"
 val grpcVersion     = "1.64.0"
 val protobufVersion = "3.25.3"
+val wireVersion     = "5.5.1"
 val gsonVersion     = "2.10.1"
 val logbackVersion  = "1.5.6"
 val typesafeConfigVersion = "1.4.3"
@@ -48,9 +49,10 @@ lazy val root = (project in file("."))
       "io.grpc" % "grpc-stub"         % grpcVersion,
       "io.grpc" % "grpc-services"     % grpcVersion,
 
-      // Protobuf Core & Utilities (JsonFormat, DynamicMessage)
+      // Protobuf Core & Utilities (JsonFormat, DynamicMessage, Pure-JVM .proto fallback parser)
       "com.google.protobuf" % "protobuf-java"      % protobufVersion,
       "com.google.protobuf" % "protobuf-java-util" % protobufVersion,
+      "com.squareup.wire"   % "wire-schema-jvm"    % wireVersion,
       "com.google.code.gson" % "gson"              % gsonVersion,
 
       // Configuration & Logging
@@ -76,11 +78,16 @@ lazy val root = (project in file("."))
     ),
 
     // Packaging: Standalone Fat JAR configuration
+    Compile / resourceGenerators += Def.task {
+      val file = (Compile / resourceManaged).value / "protoform-version.properties"
+      IO.write(file, s"version=${version.value}\nrepo=walensaz/ProtoForm\n")
+      Seq(file)
+    }.taskValue,
     Compile / run / fork := true,
     Compile / run / javaOptions ++= Seq("-Djavafx.enablePreview=true", "-Djavafx.suppressPreviewWarning=true"),
     Compile / mainClass := Some("net.protoform.Launcher"),
     assembly / mainClass := Some("net.protoform.Launcher"),
-    assembly / assemblyJarName := "protoform-1.0.0.jar",
+    assembly / assemblyJarName := s"protoform-${version.value}.jar",
     assembly / assemblyMergeStrategy := {
       case "module-info.class" => MergeStrategy.discard
       case PathList("META-INF", "versions", _*) => MergeStrategy.first
@@ -118,7 +125,7 @@ lazy val demoServer = (project in file("demo-server"))
     ),
     Compile / mainClass := Some("net.protoform.demo.DemoServerMain"),
     assembly / mainClass := Some("net.protoform.demo.DemoServerMain"),
-    assembly / assemblyJarName := "protoform-demo-server-1.0.0.jar",
+    assembly / assemblyJarName := s"protoform-demo-server-${version.value}.jar",
     assembly / assemblyMergeStrategy := {
       case "module-info.class" => MergeStrategy.discard
       case PathList("META-INF", "versions", _*) => MergeStrategy.first

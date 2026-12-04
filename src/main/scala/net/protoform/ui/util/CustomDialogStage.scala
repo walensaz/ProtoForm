@@ -150,6 +150,7 @@ object CustomDialogStage {
     msgLbl.getStyleClass.add("form-label")
     val scroll = new ScrollPane(new VBox(msgLbl))
     scroll.setFitToWidth(true)
+    SmoothScrollSupport.install(scroll)
     scroll.setPadding(new Insets(14))
 
     val okBtn = new Button("OK")

@@ -15,12 +15,19 @@ class JsonEditorPane extends VBox(8) {
   codeEditor.setText("{}")
   VBox.setVgrow(codeEditor, Priority.ALWAYS)
 
+  val searchBar = new CodeSearchBar(codeEditor, placeholder = "Find in request JSON…")
+
   val toolbar = new HBox(8)
   toolbar.setAlignment(Pos.CENTER_LEFT)
 
   val formatButton = new Button("Format JSON", FontIcon.of(Feather.ALIGN_LEFT, 12))
   formatButton.getStyleClass.addAll("small", "subtle", "interactive-hand")
   formatButton.setOnAction(_ => formatCurrentJson())
+
+  val findButton = new Button("Find", FontIcon.of(Feather.SEARCH, 12))
+  findButton.getStyleClass.addAll("small", "subtle", "interactive-hand")
+  findButton.setTooltip(new Tooltip("Find in Request JSON (Ctrl+F)"))
+  findButton.setOnAction(_ => openSearch())
 
   val clearButton = new Button("Clear", FontIcon.of(Feather.TRASH_2, 12))
   clearButton.getStyleClass.addAll("small", "subtle", "interactive-hand")
@@ -40,8 +47,10 @@ class JsonEditorPane extends VBox(8) {
   val formatErrorLabel = new Label("")
   formatErrorLabel.getStyleClass.add("status-text-error")
 
-  toolbar.getChildren.addAll(formatButton, clearButton, formatErrorLabel)
-  getChildren.addAll(toolbar, codeEditor)
+  toolbar.getChildren.addAll(formatButton, findButton, clearButton, formatErrorLabel)
+  getChildren.addAll(toolbar, searchBar, codeEditor)
+
+  def openSearch(): Unit = searchBar.open()
 
   def getText: String = codeEditor.getText
 

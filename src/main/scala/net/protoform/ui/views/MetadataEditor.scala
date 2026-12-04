@@ -82,6 +82,7 @@ class MetadataEditor(
 
   val scrollWrapper = new ScrollPane(new VBox(12, profileSection, authSection, headersSection))
   scrollWrapper.setFitToWidth(true)
+  net.protoform.ui.util.SmoothScrollSupport.install(scrollWrapper)
   VBox.setVgrow(scrollWrapper, Priority.ALWAYS)
   getChildren.add(scrollWrapper)
 

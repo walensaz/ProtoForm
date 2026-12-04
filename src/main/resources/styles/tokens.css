@@ -91,6 +91,8 @@
     -pf-json-null:       #94a3b8;
     -pf-json-brace:      #9ca3af;
     -pf-json-selection:  rgba(20, 184, 166, 0.28);
+    -pf-search-match-bg: rgba(245, 158, 11, 0.30);
+    -pf-search-match-active-bg: rgba(20, 184, 166, 0.55);
     -pf-gutter-bg:       rgba(0, 0, 0, 0.20);
     -pf-gutter-fg:       #6b7280;
 }

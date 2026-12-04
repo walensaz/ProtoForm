@@ -3,12 +3,13 @@ package net.protoform.ui.views
 import javafx.application.Platform
 import javafx.beans.property.{SimpleLongProperty, SimpleStringProperty}
 import javafx.collections.FXCollections
+import javafx.collections.transformation.FilteredList
 import javafx.geometry.{Insets, Pos}
 import javafx.scene.control._
-import javafx.scene.input.{Clipboard, ClipboardContent}
+import javafx.scene.input.{Clipboard, ClipboardContent, KeyCode, KeyEvent}
 import javafx.scene.layout._
 import net.protoform.core.call.{RpcCall, RpcCallStatus, StreamChunk, StreamDirection}
-import net.protoform.ui.editor.JsonCodeArea
+import net.protoform.ui.editor.{CodeSearchBar, JsonCodeArea}
 import net.protoform.ui.state.{AppState, PinnedResponse, WorkbenchTabSession}
 import net.protoform.ui.util.TabDragSupport
 import org.kordamp.ikonli.feather.Feather
@@ -61,11 +62,18 @@ class ResponsePane(
   }
 
   private def clearStreamLog(): Unit = {
-    streamTable.getItems.clear()
+    allStreamItems.clear()
+    updateStreamFilterCount()
     TabDragSupport.setTabTitle(streamTab, "Stream Log (0)")
   }
 
   // Clean Mode (Compact Icon Controls + Overflow Menu)
+  val findIconBtn = new Button("", FontIcon.of(Feather.SEARCH, 13))
+  findIconBtn.getStyleClass.addAll("small", "subtle", "icon-only-btn", "interactive-hand")
+  findIconBtn.setMinWidth(Region.USE_PREF_SIZE)
+  findIconBtn.setTooltip(new Tooltip("Find in Response (Ctrl+F)"))
+  findIconBtn.setOnAction(_ => openSearch())
+
   val copyIconBtn = new Button("", FontIcon.of(Feather.COPY, 13))
   copyIconBtn.getStyleClass.addAll("small", "subtle", "icon-only-btn", "interactive-hand")
   copyIconBtn.setMinWidth(Region.USE_PREF_SIZE)
@@ -91,13 +99,19 @@ class ResponsePane(
   moreRespBtn.setMinWidth(Region.USE_PREF_SIZE)
   moreRespBtn.setTooltip(new Tooltip("Pin, Diff & Stream Actions"))
 
-  val cleanActionsBox = new HBox(6, copyIconBtn, popOutIconBtn, moreRespBtn)
+  val cleanActionsBox = new HBox(6, findIconBtn, copyIconBtn, popOutIconBtn, moreRespBtn)
   cleanActionsBox.setAlignment(Pos.CENTER_RIGHT)
 
   val topHeaderRow = new HBox(8, statusBadge, latencyLabel, sizeLabel, headerSpacer, cleanActionsBox)
   topHeaderRow.setAlignment(Pos.CENTER_LEFT)
 
   // Advanced Mode (Expanded Inline Buttons)
+  val findButton = new Button("Find", FontIcon.of(Feather.SEARCH, 13))
+  findButton.getStyleClass.addAll("small", "subtle", "interactive-hand")
+  findButton.setMinWidth(Region.USE_PREF_SIZE)
+  findButton.setTooltip(new Tooltip("Find in Response (Ctrl+F)"))
+  findButton.setOnAction(_ => openSearch())
+
   val clearStreamBtn = new Button("Clear Stream", FontIcon.of(Feather.TRASH_2, 13))
   clearStreamBtn.getStyleClass.addAll("small", "subtle", "interactive-hand")
   clearStreamBtn.setMinWidth(Region.USE_PREF_SIZE)
@@ -128,7 +142,7 @@ class ResponsePane(
 
   val actionsGroup = new FlowPane(6, 6)
   actionsGroup.setAlignment(Pos.CENTER_LEFT)
-  actionsGroup.getChildren.addAll(clearStreamBtn, copyButton, pinBaselineBtn, diffBtn, popOutBtn)
+  actionsGroup.getChildren.addAll(findButton, clearStreamBtn, copyButton, pinBaselineBtn, diffBtn, popOutBtn)
 
   val headerBar = new VBox(8, topHeaderRow, actionsGroup)
   headerBar.getStyleClass.addAll("elevated-card", "pane-header-bar")
@@ -164,8 +178,52 @@ class ResponsePane(
   val tabPane = new TabPane()
   VBox.setVgrow(tabPane, Priority.ALWAYS)
 
+  private def createTableFilterBar(
+    placeholder: String,
+    onQueryChanged: String => Unit,
+    onClosedFocus: () => Unit
+  ): (HBox, TextField, Label) = {
+    val icon = FontIcon.of(Feather.FILTER, 12)
+    icon.getStyleClass.add("search-bar-icon")
+    val field = new TextField()
+    field.setPromptText(placeholder)
+    field.getStyleClass.add("code-search-field")
+    HBox.setHgrow(field, Priority.ALWAYS)
+    val countLbl = new Label("")
+    countLbl.getStyleClass.addAll("info-strip", "code-search-count")
+    countLbl.setMinWidth(Region.USE_PREF_SIZE)
+    val closeBtn = new Button("", FontIcon.of(Feather.X, 12))
+    closeBtn.getStyleClass.addAll("small", "subtle", "icon-only-btn", "interactive-hand")
+    closeBtn.setTooltip(new Tooltip("Close Filter (Esc)"))
+
+    val bar = new HBox(6, icon, field, countLbl, closeBtn)
+    bar.getStyleClass.add("code-search-bar")
+    bar.setAlignment(Pos.CENTER_LEFT)
+    bar.setPadding(new Insets(5, 8, 5, 8))
+    bar.setVisible(false)
+    bar.setManaged(false)
+
+    def closeBar(): Unit = {
+      field.clear()
+      bar.setVisible(false)
+      bar.setManaged(false)
+      onClosedFocus()
+    }
+
+    field.textProperty().addListener((_, _, txt) => onQueryChanged(Option(txt).getOrElse("")))
+    closeBtn.setOnAction(_ => closeBar())
+    field.addEventFilter(KeyEvent.KEY_PRESSED, (ev: KeyEvent) => {
+      if (ev.getCode == KeyCode.ESCAPE) {
+        ev.consume()
+        closeBar()
+      }
+    })
+    (bar, field, countLbl)
+  }
+
   // Tab 1: Body
   val bodyCodeArea = new JsonCodeArea(editable = false)
+  val bodySearchBar = new CodeSearchBar(bodyCodeArea, placeholder = "Find in response body…")
   private val emptyBodyIcon = FontIcon.of(Feather.INBOX, 22)
   emptyBodyIcon.getStyleClass.add("empty-state-icon")
   private val emptyBodyTitle = new Label("No Response Yet")
@@ -180,20 +238,47 @@ class ResponsePane(
   emptyBodyBox.setMouseTransparent(true)
 
   val bodyContainer = new StackPane(bodyCodeArea, emptyBodyBox)
+  VBox.setVgrow(bodyContainer, Priority.ALWAYS)
   bodyCodeArea.codeArea.textProperty().addListener { (_, _, txt) =>
     val empty = txt == null || txt.isEmpty
     emptyBodyBox.setVisible(empty)
   }
-  val bodyTab = new Tab("Response Body", bodyContainer)
+  private val bodyTabContent = new VBox(6, bodySearchBar, bodyContainer)
+  val bodyTab = new Tab("Response Body", bodyTabContent)
   bodyTab.setClosable(false)
   TabDragSupport.initDraggableTab(bodyTab, "resp-body", "Response Body")
 
   // Tab 2: Headers & Trailers
   case class ResponseHeaderRow(kind: String, key: String, value: String)
 
+  private val allHeaderItems = FXCollections.observableArrayList[ResponseHeaderRow]()
+  private val filteredHeaderItems = new FilteredList[ResponseHeaderRow](allHeaderItems, _ => true)
+
   val headersTable = new TableView[ResponseHeaderRow]()
   headersTable.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN)
   headersTable.setPlaceholder(new Label("No response headers or trailers yet."))
+  headersTable.setItems(filteredHeaderItems)
+  VBox.setVgrow(headersTable, Priority.ALWAYS)
+
+  private val (headersFilterBar, headersFilterField, headersFilterCount) = createTableFilterBar(
+    placeholder = "Filter headers & trailers…",
+    onQueryChanged = query => {
+      val q = query.trim.toLowerCase
+      filteredHeaderItems.setPredicate { row =>
+        q.isEmpty ||
+          row.kind.toLowerCase.contains(q) ||
+          row.key.toLowerCase.contains(q) ||
+          row.value.toLowerCase.contains(q)
+      }
+      updateHeadersFilterCount()
+    },
+    onClosedFocus = () => headersTable.requestFocus()
+  )
+
+  private def updateHeadersFilterCount(): Unit = {
+    val q = Option(headersFilterField.getText).map(_.trim).getOrElse("")
+    headersFilterCount.setText(if (q.isEmpty) "" else s"${filteredHeaderItems.size()} / ${allHeaderItems.size()}")
+  }
 
   val colKind = new TableColumn[ResponseHeaderRow, String]("Kind")
   colKind.setCellValueFactory(d => new SimpleStringProperty(d.getValue.kind))
@@ -234,7 +319,8 @@ class ResponsePane(
 
   headersTable.getColumns.addAll(colKind, colKey, colVal)
   setupHeadersTableCopyActions()
-  val headersTab = new Tab("Headers & Trailers", headersTable)
+  private val headersBox = new VBox(6, headersFilterBar, headersTable)
+  val headersTab = new Tab("Headers & Trailers", headersBox)
   headersTab.setClosable(false)
   TabDragSupport.initDraggableTab(headersTab, "resp-headers", "Headers & Trailers")
 
@@ -255,10 +341,34 @@ class ResponsePane(
   streamToolbar.setAlignment(Pos.CENTER_LEFT)
   streamToolbar.setPadding(new Insets(0, 0, 4, 0))
 
+  private val allStreamItems = FXCollections.observableArrayList[StreamChunk]()
+  private val filteredStreamItems = new FilteredList[StreamChunk](allStreamItems, _ => true)
+
   val streamTable = new TableView[StreamChunk]()
   streamTable.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN)
   streamTable.setPlaceholder(new Label("No stream chunks yet."))
+  streamTable.setItems(filteredStreamItems)
   VBox.setVgrow(streamTable, Priority.ALWAYS)
+
+  private val (streamFilterBar, streamFilterField, streamFilterCount) = createTableFilterBar(
+    placeholder = "Filter stream chunks…",
+    onQueryChanged = query => {
+      val q = query.trim.toLowerCase
+      filteredStreamItems.setPredicate { chunk =>
+        q.isEmpty ||
+          chunk.payloadJson.toLowerCase.contains(q) ||
+          chunk.direction.toString.toLowerCase.contains(q) ||
+          chunk.index.toString.contains(q)
+      }
+      updateStreamFilterCount()
+    },
+    onClosedFocus = () => streamTable.requestFocus()
+  )
+
+  private def updateStreamFilterCount(): Unit = {
+    val q = Option(streamFilterField.getText).map(_.trim).getOrElse("")
+    streamFilterCount.setText(if (q.isEmpty) "" else s"${filteredStreamItems.size()} / ${allStreamItems.size()}")
+  }
 
   val colIdx = new TableColumn[StreamChunk, java.lang.Long]("#")
   colIdx.setCellValueFactory(d => new SimpleLongProperty(d.getValue.index).asObject())
@@ -296,10 +406,9 @@ class ResponsePane(
   val colTime = new TableColumn[StreamChunk, String]("Time (Δ)")
   colTime.setCellValueFactory { d =>
     val chunk = d.getValue
-    val items = streamTable.getItems
-    val idx = items.indexOf(chunk)
+    val idx = allStreamItems.indexOf(chunk)
     val deltaStr = if (idx > 0) {
-      val prev = items.get(idx - 1)
+      val prev = allStreamItems.get(idx - 1)
       s" (+${Math.max(0L, chunk.timestampMs - prev.timestampMs)}ms)"
     } else ""
     val formatted = timeFormatter.format(Instant.ofEpochMilli(chunk.timestampMs))
@@ -322,13 +431,33 @@ class ResponsePane(
     }
   }
 
-  val streamBox = new VBox(4, streamToolbar, streamTable)
+  val streamBox = new VBox(6, streamToolbar, streamFilterBar, streamTable)
   val streamTab = new Tab("Stream Log (0)", streamBox)
   streamTab.setClosable(false)
   TabDragSupport.initDraggableTab(streamTab, "resp-stream", "Stream Log (0)")
 
   tabPane.getTabs.addAll(bodyTab, headersTab, streamTab)
   getChildren.addAll(headerBar, errorBanner, tabPane)
+
+  def openSearch(): Unit = {
+    val selected = tabPane.getSelectionModel.getSelectedItem
+    if (selected == headersTab) {
+      headersFilterBar.setVisible(true)
+      headersFilterBar.setManaged(true)
+      headersFilterField.requestFocus()
+      headersFilterField.selectAll()
+    } else if (selected == streamTab) {
+      streamFilterBar.setVisible(true)
+      streamFilterBar.setManaged(true)
+      streamFilterField.requestFocus()
+      streamFilterField.selectAll()
+    } else {
+      if (selected != bodyTab && tabPane.getTabs.contains(bodyTab)) {
+        tabPane.getSelectionModel.select(bodyTab)
+      }
+      bodySearchBar.open()
+    }
+  }
 
   private def applyAdvancedMode(advanced: Boolean): Unit = {
     cleanActionsBox.setVisible(!advanced)
@@ -362,7 +491,7 @@ class ResponsePane(
 
   def captureIntoSession(session: WorkbenchTabSession): Unit = {
     session.lastCall = Option(appState.activeCall.get).flatten
-    session.streamChunks = streamTable.getItems.asScala.toList
+    session.streamChunks = allStreamItems.asScala.toList
   }
 
   def restoreFromSession(session: WorkbenchTabSession): Unit = {
@@ -371,7 +500,8 @@ class ResponsePane(
       case Some(call) => displayCall(call)
       case None       => clear()
     }
-    streamTable.getItems.setAll(session.streamChunks: _*)
+    allStreamItems.setAll(session.streamChunks: _*)
+    updateStreamFilterCount()
     TabDragSupport.setTabTitle(streamTab, s"Stream Log (${session.streamChunks.size})")
   }
 
@@ -422,22 +552,27 @@ class ResponsePane(
       call.responseHeaders.map(h => ResponseHeaderRow("HEADER", h._1, h._2)) ++
       call.responseTrailers.map(t => ResponseHeaderRow("TRAILER", t._1, t._2))
     ).toList
-    headersTable.setItems(FXCollections.observableArrayList(allHeaders: _*))
+    allHeaderItems.setAll(allHeaders: _*)
+    updateHeadersFilterCount()
 
     if (call.streamMessages.nonEmpty) {
-      streamTable.setItems(FXCollections.observableArrayList(call.streamMessages: _*))
+      allStreamItems.setAll(call.streamMessages: _*)
+      updateStreamFilterCount()
       TabDragSupport.setTabTitle(streamTab, s"Stream Log (${call.streamMessages.size})")
     }
   }
 
   def appendStreamChunk(chunk: StreamChunk): Unit = {
     Platform.runLater { () =>
-      val existingCount = streamTable.getItems.size()
+      val existingCount = allStreamItems.size()
       val numbered = if (chunk.index <= existingCount) chunk.copy(index = existingCount + 1L) else chunk
-      streamTable.getItems.add(numbered)
-      TabDragSupport.setTabTitle(streamTab, s"Stream Log (${streamTable.getItems.size()})")
+      allStreamItems.add(numbered)
+      updateStreamFilterCount()
+      TabDragSupport.setTabTitle(streamTab, s"Stream Log (${allStreamItems.size()})")
       if (autoFollowCheck.isSelected) {
-        streamTable.scrollTo(streamTable.getItems.size() - 1)
+        if (!filteredStreamItems.isEmpty) {
+          streamTable.scrollTo(filteredStreamItems.size() - 1)
+        }
         if (numbered.direction == StreamDirection.Received || bodyCodeArea.getText.isEmpty) {
           bodyCodeArea.setText(numbered.payloadJson)
           updateBodySize(numbered.payloadJson)
@@ -462,8 +597,10 @@ class ResponsePane(
     latencyLabel.setText("")
     sizeLabel.setText("")
     bodyCodeArea.clear()
-    headersTable.getItems.clear()
-    streamTable.getItems.clear()
+    allHeaderItems.clear()
+    updateHeadersFilterCount()
+    allStreamItems.clear()
+    updateStreamFilterCount()
     TabDragSupport.setTabTitle(streamTab, "Stream Log (0)")
   }
 

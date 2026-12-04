@@ -14,6 +14,21 @@ import scala.util.control.NonFatal
 object ProtocProtoSchemaAdapter {
   type CommandRunner = Seq[String] => Either[String, (Int, String)]
 
+  def describeCompilerStatus(configuredPath: Option[String], protoFiles: List[Path] = Nil): String = {
+    ProtocLocator.locate(configuredPath, protoFiles) match {
+      case Some(detected) =>
+        s"Compiler: protoc (${detected.source}: ${detected.executable})"
+      case None =>
+        val explicit = configuredPath.map(_.trim).filter(_.nonEmpty)
+        explicit match {
+          case Some(p) =>
+            s"Compiler: Built-in Proto Parser (configured protoc '$p' not found)"
+          case None =>
+            "Compiler: Built-in Proto Parser (protoc not found on PATH — zero-setup fallback)"
+        }
+    }
+  }
+
   def defaultCommandRunner(command: Seq[String]): Either[String, (Int, String)] = {
     try {
       val pb = new ProcessBuilder(command.asJava)
@@ -38,7 +53,10 @@ object ProtocProtoSchemaAdapter {
 
 class ProtocProtoSchemaAdapter(
   descriptorSetAdapter: SchemaParserPort = new DescriptorSetSchemaAdapter(),
-  commandRunner: ProtocProtoSchemaAdapter.CommandRunner = ProtocProtoSchemaAdapter.defaultCommandRunner
+  commandRunner: ProtocProtoSchemaAdapter.CommandRunner = ProtocProtoSchemaAdapter.defaultCommandRunner,
+  fallbackParser: Option[ProtoSourceParserPort] = Some(new WireProtoSchemaAdapter()),
+  locateProtoc: (Option[String], List[Path]) => Option[ProtocLocator.DetectedProtoc] =
+    (cfg, files) => ProtocLocator.locate(cfg, files)
 ) extends ProtoSourceParserPort {
 
   override def loadProtoFiles(
@@ -61,7 +79,38 @@ class ProtocProtoSchemaAdapter(
       return Left(DomainError.SchemaParseError(missingInclude.get.toString, "Include directory does not exist."))
     }
 
-    val executable = protocExecutable.map(_.trim).filter(_.nonEmpty).getOrElse("protoc")
+    val explicitExe = protocExecutable.map(_.trim).filter(_.nonEmpty)
+    val usingDefaultRunner = commandRunner.asInstanceOf[AnyRef] eq ProtocProtoSchemaAdapter.defaultCommandRunner.asInstanceOf[AnyRef]
+
+    val resolvedExecutableOpt: Option[String] =
+      if (!usingDefaultRunner) {
+        // Respect injected test runner with explicit path or default "protoc"
+        Some(explicitExe.getOrElse("protoc"))
+      } else {
+        locateProtoc(explicitExe, cleanFiles).map(_.executable)
+      }
+
+    resolvedExecutableOpt match {
+      case None =>
+        fallbackParser match {
+          case Some(fb) => fb.loadProtoFiles(cleanFiles, includeDirs, None)
+          case None =>
+            Left(DomainError.SchemaParseError(
+              cleanFiles.head.toString,
+              "protoc was not found on PATH or in Settings, and no built-in fallback parser is configured."
+            ))
+        }
+
+      case Some(executable) =>
+        runProtocWithFallback(executable, cleanFiles, includeDirs)
+    }
+  }
+
+  private def runProtocWithFallback(
+    executable: String,
+    cleanFiles: List[Path],
+    includeDirs: List[Path]
+  ): Either[DomainError, List[ServiceSchema]] = {
     val normalizedExplicitIncludes = includeDirs.map(_.toAbsolutePath.normalize()).distinct
     val parentIncludes = cleanFiles.flatMap(p => Option(p.toAbsolutePath.normalize().getParent)).distinct
     // Append parent directories only if not already nested under an explicit -I root so package-relative imports resolve cleanly.
@@ -81,7 +130,10 @@ class ProtocProtoSchemaAdapter(
 
       commandRunner(cmd) match {
         case Left(err) =>
-          Left(DomainError.SchemaParseError(cleanFiles.head.toString, err))
+          fallbackParser match {
+            case Some(fb) => fb.loadProtoFiles(cleanFiles, includeDirs, None)
+            case None     => Left(DomainError.SchemaParseError(cleanFiles.head.toString, err))
+          }
         case Right((exitCode, output)) if exitCode != 0 =>
           val detail = if (output.nonEmpty) output else s"protoc exited with status $exitCode"
           Left(DomainError.SchemaParseError(cleanFiles.head.toString, detail))

@@ -10,15 +10,17 @@ import javafx.scene.layout._
 import javafx.stage.{Stage, StageStyle}
 import javafx.util.Duration
 import net.protoform.application._
+import net.protoform.core.model.UpdateReleaseInfo
 import net.protoform.infrastructure.auth.DynamicAuthResolver
 import net.protoform.infrastructure.grpc.{DynamicCallAdapter, NettyGrpcChannelAdapter}
 import net.protoform.infrastructure.kube.KubectlPortForwardAdapter
 import net.protoform.infrastructure.reflection.GrpcServerReflectionAdapter
-import net.protoform.infrastructure.schema.{DescriptorRegistry, DescriptorSetSchemaAdapter, ProtocProtoSchemaAdapter}
+import net.protoform.infrastructure.schema.{DescriptorRegistry, DescriptorSetSchemaAdapter, ProtocProtoSchemaAdapter, WireProtoSchemaAdapter}
 import net.protoform.infrastructure.storage.LocalJsonWorkspaceRepository
+import net.protoform.infrastructure.update.{GitHubUpdateChecker, UpdateCheckResult}
 import net.protoform.ui.state.{AppState, ConnectionStatus, WorkbenchTabSession}
 import net.protoform.ui.theme.ThemeManager
-import net.protoform.ui.util.{CustomDialogStage, DockingManager, TabDragSupport, WindowStateController}
+import net.protoform.ui.util.{CustomDialogStage, DockingManager, SmoothScrollSupport, TabDragSupport, WindowStateController}
 import net.protoform.ui.views._
 
 import java.awt.Desktop
@@ -36,7 +38,8 @@ class ProtoFormApp extends Application {
   private val channelAdapter = new NettyGrpcChannelAdapter()
   private val reflectionAdapter = new GrpcServerReflectionAdapter(registry = descriptorRegistry)
   private val schemaAdapter = new DescriptorSetSchemaAdapter(descriptorRegistry)
-  private val protoSourceAdapter = new ProtocProtoSchemaAdapter(schemaAdapter)
+  private val wireProtoAdapter = new WireProtoSchemaAdapter(descriptorRegistry)
+  private val protoSourceAdapter = new ProtocProtoSchemaAdapter(schemaAdapter, fallbackParser = Some(wireProtoAdapter))
   private val callAdapter = new DynamicCallAdapter(descriptorRegistry)
   private val workspaceAdapter = new LocalJsonWorkspaceRepository()
   private val kubePortForwardAdapter = new KubectlPortForwardAdapter()
@@ -61,6 +64,8 @@ class ProtoFormApp extends Application {
   private var workbenchTabBar: WorkbenchTabBar = _
   private var workbenchShell: VBox = _
   private var dockingManager: DockingManager = _
+  private var updatePillBtn: Button = _
+  private var availableUpdate: Option[UpdateReleaseInfo] = None
 
   private val workbenchSessions = scala.collection.mutable.ListBuffer.empty[WorkbenchTabSession]
   private var activeWorkbenchTabId: String = ""
@@ -92,6 +97,7 @@ class ProtoFormApp extends Application {
     appState.autoFormatJson.set(savedSettings.autoFormatJson)
     appState.useGzipCompression.set(savedSettings.useGzipCompression)
     appState.showAdvancedActions.set(savedSettings.showAdvancedActions)
+    SmoothScrollSupport.enabled = savedSettings.smoothScrolling
     appState.templates.setAll(workspaceService.getAllTemplates.asJava)
     appState.authProfiles.setAll(workspaceService.getAuthProfiles.asJava)
     appState.callHistory.setAll(workspaceService.getCallHistory.asJava)
@@ -214,6 +220,7 @@ class ProtoFormApp extends Application {
       }
       override def resetLayout(): Unit = resetPaneLayout()
       override def openWorkspaceFolder(): Unit = ProtoFormApp.this.openWorkspaceFolder()
+      override def checkForUpdates(): Unit = ProtoFormApp.this.checkForUpdates(manual = true)
     }
 
     windowController = new WindowStateController(
@@ -258,6 +265,9 @@ class ProtoFormApp extends Application {
     windowController.applySavedPositionAfterShow()
     if (savedSettings.isMaximized) {
       Platform.runLater(() => windowController.setMaximized(true))
+    }
+    if (savedSettings.checkForUpdatesOnStartup) {
+      checkForUpdates(manual = false)
     }
   }
 
@@ -435,7 +445,16 @@ class ProtoFormApp extends Application {
     if (!dockingManager.isFloating) {
       reqRespSplitPane.getItems.remove(responsePane)
       responsePane.setPopOutButtonVisible(false)
-      dockingManager.popOut("Response Viewer", responsePane)
+      dockingManager.popOut(
+        "Response Viewer",
+        responsePane,
+        onSceneReady = scene => {
+          scene.getAccelerators.put(
+            new KeyCodeCombination(KeyCode.F, KeyCombination.SHORTCUT_DOWN),
+            () => responsePane.openSearch()
+          )
+        }
+      )
       appState.statusText.set("Popped out Response Viewer into floating window.")
     }
   }
@@ -464,6 +483,7 @@ class ProtoFormApp extends Application {
       appState.autoFormatJson.set(updated.autoFormatJson)
       appState.useGzipCompression.set(updated.useGzipCompression)
       appState.showAdvancedActions.set(updated.showAdvancedActions)
+      SmoothScrollSupport.enabled = updated.smoothScrolling
 
       showNavPane = updated.showNavPane
       activityRail.setRailState(showNavPane, activeNavSection)
@@ -829,6 +849,10 @@ class ProtoFormApp extends Application {
       () => requestPane.triggerPrimaryOrChunkAction()
     )
     scene.getAccelerators.put(
+      new KeyCodeCombination(KeyCode.F, KeyCombination.SHORTCUT_DOWN),
+      () => triggerContextSearch(scene)
+    )
+    scene.getAccelerators.put(
       new KeyCodeCombination(KeyCode.K, KeyCombination.SHORTCUT_DOWN),
       () => openQuickSwitcher()
     )
@@ -876,6 +900,39 @@ class ProtoFormApp extends Application {
         switchWorkbenchTab(next.id)
       }
     )
+  }
+
+  private def isDescendantOf(node: javafx.scene.Node, ancestor: javafx.scene.Node): Boolean = {
+    var cur = node
+    while (cur != null) {
+      if (cur == ancestor) return true
+      cur = cur.getParent
+    }
+    false
+  }
+
+  private def triggerContextSearch(scene: Scene): Unit = {
+    val focusOwner = scene.getFocusOwner
+    if (focusOwner != null && isDescendantOf(focusOwner, requestPane.jsonEditorPane)) {
+      requestPane.jsonEditorPane.openSearch()
+      return
+    }
+    if (focusOwner != null && isDescendantOf(focusOwner, requestPane) && requestPane.jsonTab.isSelected) {
+      requestPane.jsonEditorPane.openSearch()
+      return
+    }
+    if (dockingManager.isFloating) {
+      dockingManager.bringToFront()
+      responsePane.openSearch()
+      return
+    }
+    if (!showResponsePane) {
+      showResponsePane = true
+      appState.showResponsePane.set(true)
+      rebuildLayoutPanes(workspaceService.getSettings.splitDividerPositions)
+      persistLayoutSettings()
+    }
+    responsePane.openSearch()
   }
 
   private def handleAppClose(primaryStage: Stage): Unit = {
@@ -971,11 +1028,75 @@ class ProtoFormApp extends Application {
     val spacer = new Region()
     HBox.setHgrow(spacer, Priority.ALWAYS)
 
-    val shortcutHint = new Label("Ctrl+Enter Send  ·  Ctrl+K Jump  ·  Ctrl+B Sidebar  ·  Ctrl+L Target  ·  Ctrl+, Settings")
+    updatePillBtn = new Button("", org.kordamp.ikonli.javafx.FontIcon.of(org.kordamp.ikonli.feather.Feather.ARROW_UP_CIRCLE, 12))
+    updatePillBtn.getStyleClass.addAll("small", "subtle", "interactive-hand")
+    updatePillBtn.setVisible(false)
+    updatePillBtn.setManaged(false)
+    updatePillBtn.setTooltip(new Tooltip("Click to view changelog and update options"))
+    updatePillBtn.setOnAction(_ => availableUpdate.foreach(openUpdateDialog))
+
+    val shortcutHint = new Label("Ctrl+Enter Send  ·  Ctrl+F Find  ·  Ctrl+K Jump  ·  Ctrl+B Sidebar  ·  Ctrl+L Target  ·  Ctrl+, Settings")
     shortcutHint.getStyleClass.add("info-strip")
 
-    bar.getChildren.addAll(connectionBox, new Separator(Orientation.VERTICAL), spinner, statusLabel, spacer, shortcutHint)
+    bar.getChildren.addAll(connectionBox, new Separator(Orientation.VERTICAL), spinner, statusLabel, spacer, updatePillBtn, shortcutHint)
     bar
+  }
+
+  private def checkForUpdates(manual: Boolean): Unit = {
+    import scala.concurrent.ExecutionContext.Implicits.global
+    if (manual) {
+      appState.statusText.set("Checking for ProtoForm updates…")
+    }
+    GitHubUpdateChecker.checkForUpdates().foreach { result =>
+      Platform.runLater { () =>
+        result match {
+          case UpdateCheckResult.UpdateAvailable(info) =>
+            availableUpdate = Some(info)
+            val skipped = workspaceService.getSettings.skippedUpdateVersion.contains(info.tagName)
+            if (!skipped || manual) {
+              if (updatePillBtn != null) {
+                updatePillBtn.setText(s"${info.tagName} available")
+                updatePillBtn.setVisible(true)
+                updatePillBtn.setManaged(true)
+              }
+            }
+            if (manual) {
+              appState.statusText.set(s"Update available: ${info.tagName}")
+              openUpdateDialog(info)
+            }
+          case UpdateCheckResult.UpToDate(cur) =>
+            if (manual) {
+              appState.statusText.set(s"ProtoForm v$cur is up to date.")
+              CustomDialogStage.showErrorAlert(
+                "Up to Date",
+                s"You are already running the latest version of ProtoForm (v$cur)."
+              )
+            }
+          case UpdateCheckResult.CheckFailed(reason) =>
+            if (manual) {
+              appState.statusText.set(s"Update check failed: $reason")
+              CustomDialogStage.showErrorAlert(
+                "Update Check Failed",
+                s"Could not check GitHub Releases for updates:\n$reason"
+              )
+            }
+        }
+      }
+    }
+  }
+
+  private def openUpdateDialog(info: UpdateReleaseInfo): Unit = {
+    UpdateDialog.show(
+      info = info,
+      onSkipVersion = tag => {
+        workspaceService.updateSettings(workspaceService.getSettings.copy(skippedUpdateVersion = Some(tag)))
+        if (updatePillBtn != null) {
+          updatePillBtn.setVisible(false)
+          updatePillBtn.setManaged(false)
+        }
+      },
+      onStatusMessage = msg => appState.statusText.set(msg)
+    )
   }
 }
 

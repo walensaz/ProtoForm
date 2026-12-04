@@ -791,6 +791,55 @@
     -fx-font-weight: 700;
 }
 
+.styled-text-area.json-code-area .search-match {
+    -rtfx-background-color: -pf-search-match-bg;
+}
+
+.styled-text-area.json-code-area .search-match-active {
+    -rtfx-background-color: -pf-search-match-active-bg;
+}
+
+.code-search-bar {
+    -fx-background-color: -pf-bg-card;
+    -fx-border-color: -pf-border-default;
+    -fx-border-width: 1px;
+    -fx-background-radius: 6px;
+    -fx-border-radius: 6px;
+}
+
+.code-search-bar .search-bar-icon {
+    -fx-icon-color: -pf-fg-muted;
+}
+
+.code-search-field {
+    -fx-font-family: "JetBrains Mono";
+    -fx-font-size: 12px;
+    -fx-pref-height: 26px;
+    -fx-min-height: 26px;
+    -fx-padding: 2px 8px;
+}
+
+.code-search-count {
+    -fx-font-family: "JetBrains Mono";
+    -fx-font-size: 11px;
+    -fx-padding: 0 4px;
+}
+
+.code-search-toggle {
+    -fx-font-family: "JetBrains Mono";
+    -fx-font-size: 11px;
+    -fx-font-weight: 700;
+    -fx-min-height: 25px;
+    -fx-pref-height: 25px;
+    -fx-padding: 2px 7px;
+}
+
+.code-search-toggle:selected {
+    -fx-background-color: -pf-accent-subtle;
+    -fx-border-color: -pf-accent;
+    -fx-text-fill: -pf-accent-text;
+}
+
 /* --------------------------------------------------------------------------
    Surface Layering: Panes, Cards, Section Headers & Nested Messages
    -------------------------------------------------------------------------- */

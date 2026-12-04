@@ -126,6 +126,7 @@ object EnvironmentManagerDialog {
     editorBox.setPadding(new Insets(12))
     val editorScroll = new ScrollPane(editorBox)
     editorScroll.setFitToWidth(true)
+    net.protoform.ui.util.SmoothScrollSupport.install(editorScroll)
     HBox.setHgrow(editorScroll, Priority.ALWAYS)
 
     val emptyHint = new Label("Select or create an environment on the left.")

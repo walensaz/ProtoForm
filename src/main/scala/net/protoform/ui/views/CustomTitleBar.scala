@@ -30,6 +30,7 @@ trait TitleBarActions {
   def toggleSplitOrientation(): Unit
   def resetLayout(): Unit
   def openWorkspaceFolder(): Unit
+  def checkForUpdates(): Unit
 }
 
 class CustomTitleBar(
@@ -354,6 +355,12 @@ class CustomTitleBar(
     val openFolderItem = new MenuItem("Open Workspace Folder (~/.protoform)", FontIcon.of(Feather.FOLDER, 13))
     openFolderItem.setOnAction(_ => actions.openWorkspaceFolder())
 
+    val checkUpdatesItem = new MenuItem(
+      s"Check for Updates (v${net.protoform.core.model.AppVersion.current.formatted})…",
+      FontIcon.of(Feather.DOWNLOAD_CLOUD, 13)
+    )
+    checkUpdatesItem.setOnAction(_ => actions.checkForUpdates())
+
     val allSettingsItem = new MenuItem("All Settings… (Ctrl+,)", FontIcon.of(Feather.SLIDERS, 13))
     allSettingsItem.setOnAction(_ => actions.openSettingsDialog())
 
@@ -374,6 +381,7 @@ class CustomTitleBar(
       quickJumpItem,
       openFolderItem,
       new SeparatorMenuItem(),
+      checkUpdatesItem,
       allSettingsItem
     )
     menu
