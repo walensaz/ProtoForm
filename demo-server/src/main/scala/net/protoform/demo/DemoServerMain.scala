@@ -1,10 +1,8 @@
 package net.protoform.demo
 
-import io.grpc.{MethodDescriptor, Server, ServerInterceptors, ServerServiceDefinition}
+import io.grpc.{Server, ServerInterceptors}
 import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder
-import io.grpc.protobuf.services.{HealthStatusManager, ProtoReflectionService}
-import io.grpc.reflection.v1alpha
-import io.grpc.stub.{ServerCalls, StreamObserver}
+import io.grpc.protobuf.services.{HealthStatusManager, ProtoReflectionService, ProtoReflectionServiceV1}
 
 import java.io.File
 import java.net.InetSocketAddress
@@ -64,38 +62,13 @@ final class DemoGrpcServer(config: DemoServerConfig = DemoServerConfig()) {
     }
 
     if (config.reflectionEnabled) {
-      val v1AlphaReflection = ProtoReflectionService.newInstance()
-      builder.addService(v1AlphaReflection)
-      builder.addService(buildV1ReflectionAlias(v1AlphaReflection))
+      builder.addService(ProtoReflectionServiceV1.newInstance())
+      builder.addService(ProtoReflectionService.newInstance())
     }
 
     val started = builder.build().start()
     server = Some(started)
     this
-  }
-
-  private def buildV1ReflectionAlias(v1AlphaService: io.grpc.BindableService): ServerServiceDefinition = {
-    val v1Method: MethodDescriptor[v1alpha.ServerReflectionRequest, v1alpha.ServerReflectionResponse] =
-      v1alpha.ServerReflectionGrpc.getServerReflectionInfoMethod()
-        .toBuilder()
-        .setFullMethodName("grpc.reflection.v1.ServerReflection/ServerReflectionInfo")
-        .build()
-
-    val impl = v1AlphaService.asInstanceOf[v1alpha.ServerReflectionGrpc.ServerReflectionImplBase]
-    ServerServiceDefinition.builder("grpc.reflection.v1.ServerReflection")
-      .addMethod(
-        v1Method,
-        ServerCalls.asyncBidiStreamingCall(
-          new ServerCalls.BidiStreamingMethod[v1alpha.ServerReflectionRequest, v1alpha.ServerReflectionResponse] {
-            override def invoke(
-              responseObserver: StreamObserver[v1alpha.ServerReflectionResponse]
-            ): StreamObserver[v1alpha.ServerReflectionRequest] = {
-              impl.serverReflectionInfo(responseObserver)
-            }
-          }
-        )
-      )
-      .build()
   }
 
   def shutdown(): Unit = {

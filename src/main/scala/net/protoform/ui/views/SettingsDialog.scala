@@ -7,6 +7,7 @@ import javafx.scene.control._
 import javafx.scene.layout._
 import javafx.stage.FileChooser
 import net.protoform.application.WorkspaceService
+import net.protoform.core.model.{ProxyConfig, ProxyMode}
 import net.protoform.core.workspace.AppSettings
 import net.protoform.infrastructure.storage.LocalJsonWorkspaceRepository
 import net.protoform.ui.util.CustomDialogStage
@@ -214,6 +215,51 @@ object SettingsDialog {
     protocBox.setAlignment(Pos.CENTER_RIGHT)
     addRow(netGroup, "protoc Executable Path", "Optional path to protoc binary used when loading raw .proto files.", "protoc proto schema compiler path", protocBox)
 
+    val initProxy = currentSettings.defaultProxy.normalized
+    val proxyModeCombo = new ComboBox[String]()
+    proxyModeCombo.getItems.addAll("Direct (No Proxy)", "System (HTTP_PROXY / HTTPS_PROXY)", "Custom HTTP Proxy")
+    proxyModeCombo.setValue(initProxy.mode match {
+      case ProxyMode.System => "System (HTTP_PROXY / HTTPS_PROXY)"
+      case ProxyMode.Http   => "Custom HTTP Proxy"
+      case ProxyMode.Direct => "Direct (No Proxy)"
+    })
+    addRow(netGroup, "Default Network Proxy", "Global proxy mode used unless overridden by the active Environment.", "proxy http https connect network corporate", proxyModeCombo)
+
+    val proxyHostField = new TextField(initProxy.host)
+    proxyHostField.setPromptText("proxy.corp.local")
+    proxyHostField.setPrefWidth(160)
+    val proxyPortField = new TextField(initProxy.port.toString)
+    proxyPortField.setPromptText("8080")
+    proxyPortField.setPrefWidth(70)
+    val proxyEndpointBox = new HBox(6, proxyHostField, new Label(":"), proxyPortField)
+    proxyEndpointBox.setAlignment(Pos.CENTER_RIGHT)
+    addRow(netGroup, "Proxy Host & Port", "HTTP CONNECT proxy host and port (used when Custom HTTP Proxy is selected).", "proxy host port", proxyEndpointBox)
+
+    val proxyUserField = new TextField(initProxy.username.getOrElse(""))
+    proxyUserField.setPromptText("Optional username")
+    proxyUserField.setPrefWidth(115)
+    val proxyPassField = new PasswordField()
+    proxyPassField.setText(initProxy.password.getOrElse(""))
+    proxyPassField.setPromptText("Optional password")
+    proxyPassField.setPrefWidth(115)
+    val proxyAuthBox = new HBox(6, proxyUserField, proxyPassField)
+    proxyAuthBox.setAlignment(Pos.CENTER_RIGHT)
+    addRow(netGroup, "Proxy Credentials", "Optional Basic auth credentials for the HTTP proxy (encrypted at rest).", "proxy auth username password", proxyAuthBox)
+
+    val proxyNoProxyField = new TextField(initProxy.noProxy)
+    proxyNoProxyField.setPromptText("localhost,127.0.0.1,::1,.internal")
+    proxyNoProxyField.setPrefWidth(235)
+    addRow(netGroup, "No Proxy Bypass List", "Comma-separated hosts or domain suffixes that bypass the proxy.", "proxy bypass noproxy", proxyNoProxyField)
+
+    def refreshProxyFieldEnablement(): Unit = {
+      val isCustom = proxyModeCombo.getValue == "Custom HTTP Proxy"
+      val isDirect = proxyModeCombo.getValue == "Direct (No Proxy)"
+      proxyEndpointBox.setDisable(!isCustom)
+      proxyAuthBox.setDisable(!isCustom)
+      proxyNoProxyField.setDisable(isDirect)
+    }
+    refreshProxyFieldEnablement()
+
     // --- 4. Workspace & Shortcuts ---
     val wsGroup = addCategory("Workspace & Shortcuts")
 
@@ -351,6 +397,20 @@ object SettingsDialog {
       val clientCertOpt = Option(clientCertField.getText).map(_.trim).filter(_.nonEmpty)
       val clientKeyOpt = Option(clientKeyField.getText).map(_.trim).filter(_.nonEmpty)
       val protocOpt = Option(protocPathField.getText).map(_.trim).filter(_.nonEmpty)
+      val proxyMode = proxyModeCombo.getValue match {
+        case "System (HTTP_PROXY / HTTPS_PROXY)" => ProxyMode.System
+        case "Custom HTTP Proxy"                 => ProxyMode.Http
+        case _                                   => ProxyMode.Direct
+      }
+      val proxyPort = proxyPortField.getText.trim.toIntOption.filter(p => p > 0 && p <= 65535).getOrElse(8080)
+      val candidateProxy = ProxyConfig(
+        mode = proxyMode,
+        host = Option(proxyHostField.getText).map(_.trim).getOrElse(""),
+        port = proxyPort,
+        username = Option(proxyUserField.getText).map(_.trim).filter(_.nonEmpty),
+        password = Option(proxyPassField.getText).filter(_.nonEmpty),
+        noProxy = Option(proxyNoProxyField.getText).map(_.trim).getOrElse("")
+      ).normalized
 
       currentSettings.copy(
         theme = Option(themeCombo.getValue).getOrElse(currentSettings.theme),
@@ -373,7 +433,8 @@ object SettingsDialog {
         customCaCertPath = caOpt,
         clientCertPath = clientCertOpt,
         clientKeyPath = clientKeyOpt,
-        protocPath = protocOpt
+        protocPath = protocOpt,
+        defaultProxy = candidateProxy
       )
     }
 
@@ -402,7 +463,14 @@ object SettingsDialog {
 
     themeCombo.valueProperty().addListener((_, _, _) => refreshDirtyState())
     orientationCombo.valueProperty().addListener((_, _, _) => refreshDirtyState())
-    List(deadlineField, reflectionTimeoutField, maxInboundField, caPathField, clientCertField, clientKeyField, protocPathField).foreach { tf =>
+    proxyModeCombo.valueProperty().addListener { (_, _, _) =>
+      refreshProxyFieldEnablement()
+      refreshDirtyState()
+    }
+    List(
+      deadlineField, reflectionTimeoutField, maxInboundField, caPathField, clientCertField, clientKeyField, protocPathField,
+      proxyHostField, proxyPortField, proxyUserField, proxyPassField, proxyNoProxyField
+    ).foreach { tf =>
       tf.textProperty().addListener((_, _, _) => refreshDirtyState())
     }
 
@@ -477,6 +545,7 @@ object SettingsDialog {
     val rows = new VBox(
       7,
       shortcutRow("Ctrl + Enter", "Send unary request, start stream, or dispatch client stream chunk"),
+      shortcutRow("Ctrl + Shift + C", "Copy full JSON response body to clipboard"),
       shortcutRow("Ctrl + K", "Open Quick Jump palette (methods, QA templates, history, and Suite Runner)"),
       shortcutRow("Ctrl + B", "Toggle left Services / Templates / History drawer"),
       shortcutRow("Ctrl + 1 / 2 / 3", "Open Services, QA Templates, or Call History in the left drawer"),

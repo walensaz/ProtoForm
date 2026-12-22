@@ -1,13 +1,14 @@
 package net.protoform.infrastructure.grpc
 
-import io.grpc.ManagedChannel
+import io.grpc.{HttpConnectProxiedSocketAddress, ManagedChannel, ProxiedSocketAddress, ProxyDetector}
 import io.grpc.netty.shaded.io.grpc.netty.{GrpcSslContexts, NettyChannelBuilder}
 import io.grpc.netty.shaded.io.netty.handler.ssl.util.InsecureTrustManagerFactory
 import net.protoform.core.error.DomainError
-import net.protoform.core.model.EndpointTarget
+import net.protoform.core.model.{EndpointTarget, ProxyConfig, ProxyMode}
 import net.protoform.ports.rpc.GrpcChannelPort
 
 import java.io.File
+import java.net.{InetSocketAddress, SocketAddress}
 import java.util.concurrent.{ConcurrentHashMap, TimeUnit}
 import scala.util.control.NonFatal
 
@@ -19,13 +20,18 @@ class NettyGrpcChannelAdapter extends GrpcChannelPort {
     insecureSkipTlsVerify: Boolean,
     clientCertPath: Option[String],
     clientKeyPath: Option[String],
-    maxInboundBytes: Int
+    maxInboundBytes: Int,
+    proxyConfig: ProxyConfig
   )
 
   private val channels = new ConcurrentHashMap[ChannelKey, ManagedChannel]()
 
   private def normalizeOpt(opt: Option[String]): Option[String] = {
     opt.map(_.trim).filter(_.nonEmpty)
+  }
+
+  private def effectiveProxy(target: EndpointTarget): ProxyConfig = {
+    target.proxyConfig.map(_.normalized).getOrElse(ProxyConfig())
   }
 
   private def cacheKey(target: EndpointTarget, maxInboundMessageMb: Int): ChannelKey = {
@@ -37,7 +43,8 @@ class NettyGrpcChannelAdapter extends GrpcChannelPort {
       insecureSkipTlsVerify = target.insecureSkipTlsVerify,
       clientCertPath = normalizeOpt(target.clientCertPath),
       clientKeyPath = normalizeOpt(target.clientKeyPath),
-      maxInboundBytes = safeMb * 1024 * 1024
+      maxInboundBytes = safeMb * 1024 * 1024,
+      proxyConfig = effectiveProxy(target)
     )
   }
 
@@ -77,6 +84,7 @@ class NettyGrpcChannelAdapter extends GrpcChannelPort {
       .keepAliveTimeout(20, TimeUnit.SECONDS)
 
     target.overrideAuthority.foreach(builder.overrideAuthority)
+    builder.proxyDetector(buildProxyDetector(effectiveProxy(target), target.useTls))
 
     if (target.useTls) {
       val caOpt = normalizeOpt(target.tlsCertPath)
@@ -121,6 +129,84 @@ class NettyGrpcChannelAdapter extends GrpcChannelPort {
     }
 
     builder.build()
+  }
+
+  private[protoform] def buildProxyDetector(proxy: ProxyConfig, useTls: Boolean): ProxyDetector = {
+    proxy.mode match {
+      case ProxyMode.Direct =>
+        new ProxyDetector {
+          override def proxyFor(targetServerAddress: SocketAddress): ProxiedSocketAddress = null
+        }
+
+      case ProxyMode.System =>
+        new ProxyDetector {
+          override def proxyFor(targetServerAddress: SocketAddress): ProxiedSocketAddress = {
+            resolveSystemProxy(targetServerAddress, useTls, proxy.noProxy)
+          }
+        }
+
+      case ProxyMode.Http =>
+        if (!proxy.isValidHttpProxy) {
+          throw new IllegalArgumentException("HTTP proxy mode requires a valid proxy host and port (1-65535).")
+        }
+        new ProxyDetector {
+          override def proxyFor(targetServerAddress: SocketAddress): ProxiedSocketAddress = {
+            targetServerAddress match {
+              case inet: InetSocketAddress =>
+                val hostStr = Option(inet.getHostString).getOrElse("")
+                if (proxy.shouldBypass(hostStr)) null
+                else buildHttpConnectAddress(inet, proxy)
+              case _ => null
+            }
+          }
+        }
+    }
+  }
+
+  private def resolveSystemProxy(
+    targetServerAddress: SocketAddress,
+    useTls: Boolean,
+    extraNoProxy: String
+  ): ProxiedSocketAddress = {
+    targetServerAddress match {
+      case inet: InetSocketAddress =>
+        val targetHost = Option(inet.getHostString).getOrElse("")
+        val envNoProxy = sys.env.get("NO_PROXY").orElse(sys.env.get("no_proxy")).getOrElse("")
+        val jvmNonProxy = Option(System.getProperty("http.nonProxyHosts")).map(_.replace('|', ',')).getOrElse("")
+        val combinedNoProxy = Seq(envNoProxy, jvmNonProxy, extraNoProxy).filter(_.nonEmpty).mkString(",")
+        if (ProxyConfig.matchesNoProxy(targetHost, combinedNoProxy)) {
+          return null
+        }
+
+        val envKeys =
+          if (useTls) Seq("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy")
+          else Seq("HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy")
+        val envProxy = envKeys.flatMap(k => sys.env.get(k)).map(_.trim).find(_.nonEmpty).flatMap(ProxyConfig.parseProxyUrl)
+
+        def propPair(hostKey: String, portKey: String): Option[ProxyConfig] = {
+          Option(System.getProperty(hostKey)).map(_.trim).filter(_.nonEmpty).map { h =>
+            val p = Option(System.getProperty(portKey)).flatMap(_.trim.toIntOption).filter(v => v > 0 && v <= 65535).getOrElse(8080)
+            ProxyConfig(mode = ProxyMode.Http, host = h, port = p)
+          }
+        }
+
+        val propProxy = envProxy.orElse {
+          if (useTls) propPair("https.proxyHost", "https.proxyPort").orElse(propPair("http.proxyHost", "http.proxyPort"))
+          else propPair("http.proxyHost", "http.proxyPort").orElse(propPair("https.proxyHost", "https.proxyPort"))
+        }
+
+        propProxy.map(cfg => buildHttpConnectAddress(inet, cfg)).orNull
+      case _ => null
+    }
+  }
+
+  private def buildHttpConnectAddress(target: InetSocketAddress, proxy: ProxyConfig): ProxiedSocketAddress = {
+    val b = HttpConnectProxiedSocketAddress.newBuilder()
+      .setProxyAddress(new InetSocketAddress(proxy.host, proxy.port))
+      .setTargetAddress(target)
+    proxy.username.foreach(b.setUsername)
+    proxy.password.foreach(b.setPassword)
+    b.build()
   }
 
   private def requireReadableFile(path: String, label: String): File = {

@@ -3,17 +3,64 @@ package net.protoform.infrastructure.storage
 import com.google.gson._
 import net.protoform.core.auth.{AuthPreset, AuthProfile, MetadataHeader}
 import net.protoform.core.error.DomainError
+import net.protoform.core.model.{ProxyConfig, ProxyMode}
 import net.protoform.core.workspace._
-import net.protoform.ports.storage.WorkspacePort
+import net.protoform.ports.storage.{SecretCipherPort, WorkspacePort}
 
 import java.nio.charset.StandardCharsets
 import java.nio.file.{AtomicMoveNotSupportedException, Files, Path, Paths, StandardCopyOption}
 import scala.jdk.CollectionConverters._
 import scala.util.control.NonFatal
 
+object LocalJsonWorkspaceRepository {
+  private val SecretAuthDataKeys: Set[String] = Set("key", "token", "password", "keyOrSecret")
+
+  private[storage] def isSensitiveHeaderKey(key: String): Boolean = {
+    val k = Option(key).map(_.trim.toLowerCase).getOrElse("")
+    k == "authorization" ||
+      k == "proxy-authorization" ||
+      k == "x-api-key" ||
+      k == "api-key" ||
+      k.contains("secret") ||
+      k.contains("token") ||
+      k.contains("password")
+  }
+}
+
 class LocalJsonWorkspaceRepository(
-  val configDir: Path = Paths.get(System.getProperty("user.home"), ".protoform")
+  val configDir: Path = Paths.get(System.getProperty("user.home"), ".protoform"),
+  secretCipher: SecretCipherPort = null
 ) extends WorkspacePort {
+  import LocalJsonWorkspaceRepository._
+
+  private val cipher: SecretCipherPort =
+    if (secretCipher != null) secretCipher else AesGcmSecretCipher.forDirectory(configDir)
+
+  private enum SecretMode {
+    case Encrypt, Redact, Plaintext
+  }
+
+  private def transformSecret(value: String, mode: SecretMode): String = mode match {
+    case SecretMode.Encrypt   => cipher.encrypt(value)
+    case SecretMode.Redact    => ""
+    case SecretMode.Plaintext => value
+  }
+
+  private def serializeAuthDataMap(map: Map[String, String], mode: SecretMode): JsonObject = {
+    val obj = new JsonObject()
+    map.foreach { case (k, v) =>
+      val outVal = if (SecretAuthDataKeys.contains(k) && v.nonEmpty) transformSecret(v, mode) else v
+      obj.addProperty(k, outVal)
+    }
+    obj
+  }
+
+  private def decryptAuthDataMap(map: Map[String, String]): Map[String, String] = {
+    map.map { case (k, v) =>
+      if (SecretAuthDataKeys.contains(k) && cipher.isEncrypted(v)) k -> cipher.decrypt(v)
+      else k -> v
+    }
+  }
 
   val configFile: Path = configDir.resolve("workspace.json")
   private val gson = new GsonBuilder().setPrettyPrinting().create()
@@ -48,18 +95,23 @@ class LocalJsonWorkspaceRepository(
   }
 
   override def saveWorkspace(data: WorkspaceData): Either[DomainError, Unit] = {
-    writeStringAtomically(configFile, serializeWorkspace(data))
+    writeStringAtomically(configFile, serializeWorkspace(data, SecretMode.Encrypt))
   }
 
-  def exportWorkspaceJson(data: WorkspaceData): String = serializeWorkspace(data)
+  def exportWorkspaceJson(data: WorkspaceData, includeSecrets: Boolean = false): String = {
+    val mode = if (includeSecrets) SecretMode.Plaintext else SecretMode.Redact
+    serializeWorkspace(data, mode)
+  }
 
   def importWorkspaceJson(jsonStr: String): Either[DomainError, WorkspaceData] = deserializeWorkspace(jsonStr)
 
-  def exportProjectBundleJson(bundle: ProjectExportBundle): String = {
+  def exportProjectBundleJson(bundle: ProjectExportBundle, includeSecrets: Boolean = false): String = {
+    val mode = if (includeSecrets) SecretMode.Plaintext else SecretMode.Redact
     val root = new JsonObject()
     root.addProperty("format", "protoform-project-v1")
-    root.add("project", serializeProjectObject(bundle.project))
-    root.add("globalAuthProfiles", serializeAuthProfilesArray(bundle.globalAuthProfiles))
+    root.addProperty("secretsRedacted", !includeSecrets)
+    root.add("project", serializeProjectObject(bundle.project, mode))
+    root.add("globalAuthProfiles", serializeAuthProfilesArray(bundle.globalAuthProfiles, mode))
     gson.toJson(root)
   }
 
@@ -137,44 +189,44 @@ class LocalJsonWorkspaceRepository(
     }
   }
 
-  private def serializeWorkspace(data: WorkspaceData): String = {
+  private def serializeWorkspace(data: WorkspaceData, mode: SecretMode): String = {
     val root = new JsonObject()
-    root.add("settings", serializeSettings(data.settings))
+    root.add("settings", serializeSettings(data.settings, mode))
     root.addProperty("activeProjectId", data.activeProjectId)
     val projArr = new JsonArray()
-    data.projects.foreach(p => projArr.add(serializeProjectObject(p)))
+    data.projects.foreach(p => projArr.add(serializeProjectObject(p, mode)))
     root.add("projects", projArr)
-    root.add("globalAuthProfiles", serializeAuthProfilesArray(data.globalAuthProfiles))
+    root.add("globalAuthProfiles", serializeAuthProfilesArray(data.globalAuthProfiles, mode))
     gson.toJson(root)
   }
 
-  private def serializeProjectObject(p: WorkspaceProject): JsonObject = {
+  private def serializeProjectObject(p: WorkspaceProject, mode: SecretMode): JsonObject = {
     val obj = new JsonObject()
     obj.addProperty("id", p.id)
     obj.addProperty("name", p.name)
     obj.add("recentEndpoints", serializeStringArray(p.recentEndpoints))
     obj.add("methodPayloads", serializeStringMap(p.methodPayloads))
-    obj.add("templates", serializeTemplatesArray(p.templates))
-    obj.add("authProfiles", serializeAuthProfilesArray(p.authProfiles))
-    obj.add("savedRequests", serializeSavedRequestsArray(p.savedRequests))
-    obj.add("defaultHeaders", serializeHeaders(p.defaultHeaders))
+    obj.add("templates", serializeTemplatesArray(p.templates, mode))
+    obj.add("authProfiles", serializeAuthProfilesArray(p.authProfiles, mode))
+    obj.add("savedRequests", serializeSavedRequestsArray(p.savedRequests, mode))
+    obj.add("defaultHeaders", serializeHeaders(p.defaultHeaders, mode))
     obj.addProperty("sessionAuthPresetType", p.sessionAuthPresetType)
-    obj.add("sessionAuthPresetData", serializeStringMap(p.sessionAuthPresetData))
-    obj.add("sessionCustomHeaders", serializeHeaders(p.sessionCustomHeaders))
-    obj.add("callHistory", serializeCallHistoryArray(p.callHistory))
-    obj.add("environments", serializeEnvironmentsArray(p.environments))
+    obj.add("sessionAuthPresetData", serializeAuthDataMap(p.sessionAuthPresetData, mode))
+    obj.add("sessionCustomHeaders", serializeHeaders(p.sessionCustomHeaders, mode))
+    obj.add("callHistory", serializeCallHistoryArray(p.callHistory, mode))
+    obj.add("environments", serializeEnvironmentsArray(p.environments, mode))
     p.activeEnvironmentId.foreach(id => obj.addProperty("activeEnvironmentId", id))
     p.lastEndpoint.foreach(v => obj.addProperty("lastEndpoint", v))
     p.lastUseTls.foreach(v => obj.addProperty("lastUseTls", v))
     p.lastSelectedMethod.foreach(v => obj.addProperty("lastSelectedMethod", v))
     p.lastAuthProfileId.foreach(v => obj.addProperty("lastAuthProfileId", v))
     obj.add("lastTemplateByMethod", serializeStringMap(p.lastTemplateByMethod))
-    obj.add("workbenchTabs", serializeWorkbenchTabsArray(p.workbenchTabs))
+    obj.add("workbenchTabs", serializeWorkbenchTabsArray(p.workbenchTabs, mode))
     obj.addProperty("activeWorkbenchTabIndex", p.activeWorkbenchTabIndex)
     obj
   }
 
-  private def serializeWorkbenchTabsArray(tabs: List[SavedWorkbenchTab]): JsonArray = {
+  private def serializeWorkbenchTabsArray(tabs: List[SavedWorkbenchTab], mode: SecretMode): JsonArray = {
     val arr = new JsonArray()
     tabs.foreach { t =>
       val obj = new JsonObject()
@@ -183,8 +235,8 @@ class LocalJsonWorkspaceRepository(
       t.methodFullName.foreach(m => obj.addProperty("methodFullName", m))
       obj.addProperty("requestJson", t.requestJson)
       obj.addProperty("authPresetType", t.authPresetType)
-      obj.add("authPresetData", serializeStringMap(t.authPresetData))
-      obj.add("customHeaders", serializeHeaders(t.customHeaders))
+      obj.add("authPresetData", serializeAuthDataMap(t.authPresetData, mode))
+      obj.add("customHeaders", serializeHeaders(t.customHeaders, mode))
       t.selectedAuthProfileId.foreach(id => obj.addProperty("selectedAuthProfileId", id))
       t.activeTemplateId.foreach(id => obj.addProperty("activeTemplateId", id))
       obj.addProperty("lastEditedIsForm", t.lastEditedIsForm)
@@ -193,7 +245,7 @@ class LocalJsonWorkspaceRepository(
     arr
   }
 
-  private def serializeSettings(s: AppSettings): JsonObject = {
+  private def serializeSettings(s: AppSettings, mode: SecretMode): JsonObject = {
     val obj = new JsonObject()
     obj.addProperty("theme", s.theme)
     obj.addProperty("showDefaultValues", s.showDefaultValues)
@@ -238,10 +290,38 @@ class LocalJsonWorkspaceRepository(
     obj.add("requestTabOrder", serializeStringArray(s.requestTabOrder))
     obj.add("responseTabOrder", serializeStringArray(s.responseTabOrder))
     obj.add("navTabOrder", serializeStringArray(s.navTabOrder))
+    obj.add("defaultProxy", serializeProxyConfig(s.defaultProxy, mode))
     obj
   }
 
-  private def serializeTemplatesArray(templates: List[ServiceTemplate]): JsonArray = {
+  private def serializeProxyConfig(p: ProxyConfig, mode: SecretMode): JsonObject = {
+    val n = p.normalized
+    val obj = new JsonObject()
+    obj.addProperty("mode", n.mode.toString)
+    obj.addProperty("host", n.host)
+    obj.addProperty("port", n.port)
+    n.username.foreach(u => obj.addProperty("username", u))
+    n.password.foreach(pw => obj.addProperty("password", transformSecret(pw, mode)))
+    obj.addProperty("noProxy", n.noProxy)
+    obj
+  }
+
+  private def parseProxyConfig(objOpt: Option[JsonObject]): Option[ProxyConfig] = {
+    objOpt.map { o =>
+      val rawPass = optString(o, "password").filter(_.nonEmpty)
+      val decPass = rawPass.map(v => if (cipher.isEncrypted(v)) cipher.decrypt(v) else v).filter(_.nonEmpty)
+      ProxyConfig(
+        mode = ProxyMode.fromString(optString(o, "mode").getOrElse("Direct")),
+        host = optString(o, "host").getOrElse(""),
+        port = optInt(o, "port").filter(p => p > 0 && p <= 65535).getOrElse(8080),
+        username = optString(o, "username").filter(_.nonEmpty),
+        password = decPass,
+        noProxy = optString(o, "noProxy").getOrElse("localhost,127.0.0.1,::1")
+      )
+    }
+  }
+
+  private def serializeTemplatesArray(templates: List[ServiceTemplate], mode: SecretMode = SecretMode.Plaintext): JsonArray = {
     val arr = new JsonArray()
     templates.foreach { t =>
       val tObj = new JsonObject()
@@ -252,8 +332,8 @@ class LocalJsonWorkspaceRepository(
       tObj.addProperty("methodName", t.methodName)
       tObj.addProperty("requestJson", t.requestJson)
       tObj.addProperty("authPresetType", t.authPresetType)
-      tObj.add("authPresetData", serializeStringMap(t.authPresetData))
-      tObj.add("customHeaders", serializeHeaders(t.customHeaders))
+      tObj.add("authPresetData", serializeAuthDataMap(t.authPresetData, mode))
+      tObj.add("customHeaders", serializeHeaders(t.customHeaders, mode))
       tObj.add("tags", serializeStringArray(t.tags))
       t.expectedStatus.foreach(s => tObj.addProperty("expectedStatus", s))
       tObj.addProperty("folderPath", t.folderPath)
@@ -264,7 +344,7 @@ class LocalJsonWorkspaceRepository(
     arr
   }
 
-  private def serializeAuthProfilesArray(profiles: List[AuthProfile]): JsonArray = {
+  private def serializeAuthProfilesArray(profiles: List[AuthProfile], mode: SecretMode): JsonArray = {
     val arr = new JsonArray()
     profiles.foreach { p =>
       val pObj = new JsonObject()
@@ -273,18 +353,18 @@ class LocalJsonWorkspaceRepository(
       pObj.addProperty("description", p.description)
       pObj.addProperty("isGlobal", p.isGlobal)
       pObj.addProperty("presetType", p.preset.presetType)
-      pObj.add("presetData", serializeStringMap(p.preset.toDataMap))
+      pObj.add("presetData", serializeAuthDataMap(p.preset.toDataMap, mode))
       p.preset match {
-        case AuthPreset.Custom(headers) => pObj.add("presetHeaders", serializeHeaders(headers))
+        case AuthPreset.Custom(headers) => pObj.add("presetHeaders", serializeHeaders(headers, mode))
         case _ => ()
       }
-      pObj.add("customHeaders", serializeHeaders(p.customHeaders))
+      pObj.add("customHeaders", serializeHeaders(p.customHeaders, mode))
       arr.add(pObj)
     }
     arr
   }
 
-  private def serializeSavedRequestsArray(saved: List[SavedRequest]): JsonArray = {
+  private def serializeSavedRequestsArray(saved: List[SavedRequest], mode: SecretMode): JsonArray = {
     val arr = new JsonArray()
     saved.foreach { r =>
       val rObj = new JsonObject()
@@ -294,13 +374,13 @@ class LocalJsonWorkspaceRepository(
       rObj.addProperty("service", r.service)
       rObj.addProperty("method", r.method)
       rObj.addProperty("requestJson", r.requestJson)
-      rObj.add("headers", serializeHeaders(r.headers))
+      rObj.add("headers", serializeHeaders(r.headers, mode))
       arr.add(rObj)
     }
     arr
   }
 
-  private def serializeCallHistoryArray(history: List[CallHistoryEntry]): JsonArray = {
+  private def serializeCallHistoryArray(history: List[CallHistoryEntry], mode: SecretMode): JsonArray = {
     val arr = new JsonArray()
     history.foreach { h =>
       val obj = new JsonObject()
@@ -312,8 +392,8 @@ class LocalJsonWorkspaceRepository(
       obj.addProperty("methodName", h.methodName)
       obj.addProperty("requestJson", h.requestJson)
       obj.addProperty("authPresetType", h.authPresetType)
-      obj.add("authPresetData", serializeStringMap(h.authPresetData))
-      obj.add("customHeaders", serializeHeaders(h.customHeaders))
+      obj.add("authPresetData", serializeAuthDataMap(h.authPresetData, mode))
+      obj.add("customHeaders", serializeHeaders(h.customHeaders, mode))
       obj.addProperty("statusCode", h.statusCode)
       obj.addProperty("statusDescription", h.statusDescription)
       obj.addProperty("latencyMs", h.latencyMs)
@@ -325,7 +405,7 @@ class LocalJsonWorkspaceRepository(
     arr
   }
 
-  private def serializeEnvironmentsArray(envs: List[EnvironmentConfig]): JsonArray = {
+  private def serializeEnvironmentsArray(envs: List[EnvironmentConfig], mode: SecretMode): JsonArray = {
     val arr = new JsonArray()
     envs.foreach { env =>
       val obj = new JsonObject()
@@ -338,7 +418,16 @@ class LocalJsonWorkspaceRepository(
       env.customCaCertPath.foreach(p => obj.addProperty("customCaCertPath", p))
       env.clientCertPath.foreach(p => obj.addProperty("clientCertPath", p))
       env.clientKeyPath.foreach(p => obj.addProperty("clientKeyPath", p))
-      obj.add("variables", serializeStringMap(env.variables))
+      val varsObj = new JsonObject()
+      env.variables.foreach { case (k, v) =>
+        val outVal = if (env.secretVariableKeys.contains(k) && v.nonEmpty) transformSecret(v, mode) else v
+        varsObj.addProperty(k, outVal)
+      }
+      obj.add("variables", varsObj)
+      if (env.secretVariableKeys.nonEmpty) {
+        obj.add("secretVariableKeys", serializeStringArray(env.secretVariableKeys.toList.sorted))
+      }
+      env.proxyOverride.foreach(p => obj.add("proxyOverride", serializeProxyConfig(p, mode)))
       arr.add(obj)
     }
     arr
@@ -356,12 +445,13 @@ class LocalJsonWorkspaceRepository(
     obj
   }
 
-  private def serializeHeaders(headers: List[MetadataHeader]): JsonArray = {
+  private def serializeHeaders(headers: List[MetadataHeader], mode: SecretMode): JsonArray = {
     val arr = new JsonArray()
     headers.foreach { h =>
       val hObj = new JsonObject()
       hObj.addProperty("key", h.key)
-      hObj.addProperty("value", h.value)
+      val outVal = if (isSensitiveHeaderKey(h.key) && h.value.nonEmpty) transformSecret(h.value, mode) else h.value
+      hObj.addProperty("value", outVal)
       hObj.addProperty("enabled", h.enabled)
       arr.add(hObj)
     }
@@ -431,7 +521,8 @@ class LocalJsonWorkspaceRepository(
           skippedUpdateVersion = optString(s, "skippedUpdateVersion").filter(_.nonEmpty),
           requestTabOrder = parseStringArray(optArray(s, "requestTabOrder")).filter(_.nonEmpty).getOrElse(defaults.requestTabOrder),
           responseTabOrder = parseStringArray(optArray(s, "responseTabOrder")).filter(_.nonEmpty).getOrElse(defaults.responseTabOrder),
-          navTabOrder = parseStringArray(optArray(s, "navTabOrder")).filter(_.nonEmpty).getOrElse(defaults.navTabOrder)
+          navTabOrder = parseStringArray(optArray(s, "navTabOrder")).filter(_.nonEmpty).getOrElse(defaults.navTabOrder),
+          defaultProxy = parseProxyConfig(optObject(s, "defaultProxy")).getOrElse(defaults.defaultProxy)
         )
       }.getOrElse(defaults)
 
@@ -480,7 +571,7 @@ class LocalJsonWorkspaceRepository(
       savedRequests = parseSavedRequestsArray(optArray(obj, "savedRequests")),
       defaultHeaders = parseHeaders(optArray(obj, "defaultHeaders")),
       sessionAuthPresetType = optString(obj, "sessionAuthPresetType").getOrElse("None"),
-      sessionAuthPresetData = optStringMap(obj, "sessionAuthPresetData"),
+      sessionAuthPresetData = decryptAuthDataMap(optStringMap(obj, "sessionAuthPresetData")),
       sessionCustomHeaders = parseHeaders(optArray(obj, "sessionCustomHeaders")),
       callHistory = parseCallHistoryArray(optArray(obj, "callHistory")),
       environments = parseEnvironmentsArray(optArray(obj, "environments")),
@@ -506,7 +597,7 @@ class LocalJsonWorkspaceRepository(
             methodFullName = optString(t, "methodFullName").filter(_.nonEmpty),
             requestJson = optString(t, "requestJson").getOrElse("{}"),
             authPresetType = optString(t, "authPresetType").getOrElse("None"),
-            authPresetData = optStringMap(t, "authPresetData"),
+            authPresetData = decryptAuthDataMap(optStringMap(t, "authPresetData")),
             customHeaders = parseHeaders(optArray(t, "customHeaders")),
             selectedAuthProfileId = optString(t, "selectedAuthProfileId").filter(_.nonEmpty),
             activeTemplateId = optString(t, "activeTemplateId").filter(_.nonEmpty),
@@ -530,7 +621,7 @@ class LocalJsonWorkspaceRepository(
             methodName = optString(t, "methodName").getOrElse(""),
             requestJson = optString(t, "requestJson").getOrElse("{}"),
             authPresetType = optString(t, "authPresetType").getOrElse("None"),
-            authPresetData = optStringMap(t, "authPresetData"),
+            authPresetData = decryptAuthDataMap(optStringMap(t, "authPresetData")),
             customHeaders = parseHeaders(optArray(t, "customHeaders")),
             tags = parseStringArray(optArray(t, "tags")).getOrElse(Nil),
             expectedStatus = optString(t, "expectedStatus").filter(_.nonEmpty),
@@ -548,7 +639,7 @@ class LocalJsonWorkspaceRepository(
         case el if el != null && el.isJsonObject =>
           val p = el.getAsJsonObject
           val pType = optString(p, "presetType").getOrElse("None")
-          val pData = optStringMap(p, "presetData")
+          val pData = decryptAuthDataMap(optStringMap(p, "presetData"))
           val preset: AuthPreset = pType match {
             case "Custom" => AuthPreset.Custom(parseHeaders(optArray(p, "presetHeaders")))
             case other    => AuthSerialization.decodePreset(other, pData)
@@ -594,7 +685,7 @@ class LocalJsonWorkspaceRepository(
           val mtd = optString(h, "methodName").getOrElse("")
           val reqJson = optString(h, "requestJson").getOrElse("{}")
           val authType = optString(h, "authPresetType").getOrElse("None")
-          val authData = optStringMap(h, "authPresetData")
+          val authData = decryptAuthDataMap(optStringMap(h, "authPresetData"))
           val headers = parseHeaders(optArray(h, "customHeaders"))
           val fp = optString(h, "fingerprint").filter(_.nonEmpty).getOrElse {
             CallFingerprint.compute(ep, useTls, s"$svc/$mtd", reqJson, authType, authData, headers)
@@ -626,6 +717,11 @@ class LocalJsonWorkspaceRepository(
       arr.asScala.collect {
         case el if el != null && el.isJsonObject =>
           val e = el.getAsJsonObject
+          val secretKeys = parseStringArray(optArray(e, "secretVariableKeys")).getOrElse(Nil).toSet
+          val rawVars = optStringMap(e, "variables")
+          val decryptedVars = rawVars.map { case (k, v) =>
+            if (cipher.isEncrypted(v)) k -> cipher.decrypt(v) else k -> v
+          }
           EnvironmentConfig(
             id = optString(e, "id").getOrElse(java.util.UUID.randomUUID().toString),
             name = optString(e, "name").getOrElse("Unnamed Environment"),
@@ -636,7 +732,9 @@ class LocalJsonWorkspaceRepository(
             customCaCertPath = optString(e, "customCaCertPath").filter(_.nonEmpty),
             clientCertPath = optString(e, "clientCertPath").filter(_.nonEmpty),
             clientKeyPath = optString(e, "clientKeyPath").filter(_.nonEmpty),
-            variables = optStringMap(e, "variables")
+            variables = decryptedVars,
+            secretVariableKeys = secretKeys,
+            proxyOverride = parseProxyConfig(optObject(e, "proxyOverride"))
           )
       }.toList
     }.getOrElse(Nil)
@@ -655,9 +753,12 @@ class LocalJsonWorkspaceRepository(
       arr.asScala.collect {
         case hEl if hEl != null && hEl.isJsonObject =>
           val h = hEl.getAsJsonObject
+          val key = optString(h, "key").getOrElse("")
+          val rawVal = optString(h, "value").getOrElse("")
+          val decVal = if (cipher.isEncrypted(rawVal)) cipher.decrypt(rawVal) else rawVal
           MetadataHeader(
-            key = optString(h, "key").getOrElse(""),
-            value = optString(h, "value").getOrElse(""),
+            key = key,
+            value = decVal,
             enabled = optBool(h, "enabled").getOrElse(true)
           )
       }.toList

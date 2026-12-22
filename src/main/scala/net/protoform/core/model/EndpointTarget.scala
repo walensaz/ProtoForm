@@ -10,7 +10,8 @@ final case class EndpointTarget(
   tlsCertPath: Option[String] = None,
   insecureSkipTlsVerify: Boolean = false,
   clientCertPath: Option[String] = None,
-  clientKeyPath: Option[String] = None
+  clientKeyPath: Option[String] = None,
+  proxyConfig: Option[ProxyConfig] = None
 ) {
   // Bracket IPv6 literals for URI/authority formatting while keeping `host` raw for NettyChannelBuilder.forAddress.
   private def formattedHost: String = if (host.contains(":")) s"[$host]" else host

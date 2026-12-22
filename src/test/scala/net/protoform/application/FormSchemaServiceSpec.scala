@@ -41,17 +41,24 @@ class FormSchemaServiceSpec extends AnyFunSuite with Matchers {
     b.build()
   }
 
-  test("FormSchemaService should include all default values for protobuf message") {
-    val msg = ProtobufSchemaConverter.convertMessageType(DescriptorProtos.FieldDescriptorProto.getDescriptor)
+  test("FormSchemaService should include default values for proto3 fields and omit proto2 optional fields") {
+    val proto2Msg = ProtobufSchemaConverter.convertMessageType(DescriptorProtos.FieldDescriptorProto.getDescriptor)
+    service.generateDefaultJsonForMessage(proto2Msg) shouldBe "{}"
+
+    val proto3Msg = DescriptorProtos.DescriptorProto.newBuilder()
+      .setName("SimpleRequest")
+      .addField(field("name", 1, DescriptorProtos.FieldDescriptorProto.Type.TYPE_STRING))
+      .addField(field("number", 2, DescriptorProtos.FieldDescriptorProto.Type.TYPE_INT32))
+      .build()
+    val fd = buildFileDescriptor("simple.proto", "test.simple", Seq(proto3Msg))
+    val msg = ProtobufSchemaConverter.convertMessageType(fd.findMessageTypeByName("SimpleRequest"))
     val json = service.generateDefaultJsonForMessage(msg)
 
-    json should not be empty
-    json should include("name")
-    json should include("number")
-    json should include("0")
+    json should include(""""name": """"")
+    json should include(""""number": 0""")
   }
 
-  test("buildMessageDefaultsJson terminates cleanly on direct self-referential messages") {
+  test("buildMessageDefaultsJson omits optional self-referential message fields and guards forced cycles") {
     val nodeMsg = DescriptorProtos.DescriptorProto.newBuilder()
       .setName("TreeNode")
       .addField(field("node_label", 1, DescriptorProtos.FieldDescriptorProto.Type.TYPE_STRING))
@@ -69,12 +76,44 @@ class FormSchemaServiceSpec extends AnyFunSuite with Matchers {
     val desc = fd.findMessageTypeByName("TreeNode")
     val msgType = ProtobufSchemaConverter.convertMessageType(desc)
 
+    msgType.fields().find(_.name == "next_node").exists(_.isOptional) shouldBe true
+
     val json = service.buildMessageDefaultsJson(msgType)
     json should include(""""node_label": """"")
-    json should include(""""next_node": {}""")
+    json should not include "next_node"
 
     val builder = DynamicMessage.newBuilder(desc)
     noException should be thrownBy JsonFormat.parser().merge(json, builder)
+
+    // Verify cycle guard directly when a required/non-optional self-referential message is encountered.
+    lazy val forcedCyclic: net.protoform.core.schema.ProtoType.MessageType =
+      net.protoform.core.schema.ProtoType.MessageType(
+        "test.cyclic.ForcedNode",
+        () => List(
+          net.protoform.core.schema.FieldSchema(
+            name = "node_label",
+            jsonName = "nodeLabel",
+            number = 1,
+            protoType = net.protoform.core.schema.ProtoType.StringType,
+            isRepeated = false,
+            isRequired = false,
+            defaultValue = ""
+          ),
+          net.protoform.core.schema.FieldSchema(
+            name = "next_node",
+            jsonName = "nextNode",
+            number = 2,
+            protoType = forcedCyclic,
+            isRepeated = false,
+            isRequired = true,
+            defaultValue = None,
+            isOptional = false
+          )
+        )
+      )
+    val forcedJson = service.buildMessageDefaultsJson(forcedCyclic)
+    forcedJson should include(""""node_label": """"")
+    forcedJson should include(""""next_node": {}""")
   }
 
   test("buildMessageDefaultsJson terminates cleanly on mutually recursive messages and Struct/Value") {
@@ -105,15 +144,13 @@ class FormSchemaServiceSpec extends AnyFunSuite with Matchers {
     val descA = fd.findMessageTypeByName("NodeA")
     val msgTypeA = ProtobufSchemaConverter.convertMessageType(descA)
 
-    val jsonA = service.generateDefaultJsonForMessage(msgTypeA)
-    jsonA should include(""""ref_b":""")
-    jsonA should include(""""ref_a": {}""")
+    service.generateDefaultJsonForMessage(msgTypeA) shouldBe "{}"
 
     noException should be thrownBy service.generateDefaultJsonForMessage(ProtobufSchemaConverter.convertMessageType(Struct.getDescriptor))
     noException should be thrownBy service.generateDefaultJsonForMessage(ProtobufSchemaConverter.convertMessageType(Value.getDescriptor))
   }
 
-  test("buildMessageDefaultsJson emits at most one field per oneof group") {
+  test("buildMessageDefaultsJson omits oneof groups by default (opt-in)") {
     val oneofMsg = DescriptorProtos.DescriptorProto.newBuilder()
       .setName("PaymentChoice")
       .addOneofDecl(DescriptorProtos.OneofDescriptorProto.newBuilder().setName("method").build())
@@ -147,9 +184,7 @@ class FormSchemaServiceSpec extends AnyFunSuite with Matchers {
     val desc = fd.findMessageTypeByName("PaymentChoice")
 
     val json = service.generateDefaultJsonForMessage(ProtobufSchemaConverter.convertMessageType(desc))
-    json should include(""""card_number": """"")
-    json should not include "bank_account"
-    json should not include "wallet_id"
+    json shouldBe "{}"
 
     val builder = DynamicMessage.newBuilder(desc)
     noException should be thrownBy JsonFormat.parser().merge(json, builder)
@@ -266,5 +301,44 @@ class FormSchemaServiceSpec extends AnyFunSuite with Matchers {
     json should include(""""required_id": """"")
     json should not include "nickname"
     json should not include "retry_limit"
+  }
+
+  test("buildMessageDefaultsJson distinguishes proto2 required vs optional fields") {
+    val proto2Msg = DescriptorProtos.DescriptorProto.newBuilder()
+      .setName("LegacyOrder")
+      .addField(
+        field(
+          "order_id",
+          1,
+          DescriptorProtos.FieldDescriptorProto.Type.TYPE_STRING,
+          label = DescriptorProtos.FieldDescriptorProto.Label.LABEL_REQUIRED
+        )
+      )
+      .addField(
+        field(
+          "note",
+          2,
+          DescriptorProtos.FieldDescriptorProto.Type.TYPE_STRING,
+          label = DescriptorProtos.FieldDescriptorProto.Label.LABEL_OPTIONAL
+        )
+      )
+      .build()
+
+    val fdProto = DescriptorProtos.FileDescriptorProto.newBuilder()
+      .setName("legacy.proto")
+      .setPackage("test.legacy")
+      .setSyntax("proto2")
+      .addMessageType(proto2Msg)
+      .build()
+    val fd = Descriptors.FileDescriptor.buildFrom(fdProto, Array.empty)
+    val msgType = ProtobufSchemaConverter.convertMessageType(fd.findMessageTypeByName("LegacyOrder"))
+
+    val fields = msgType.fields()
+    fields.find(_.name == "order_id").exists(f => f.isRequired && !f.isOptional) shouldBe true
+    fields.find(_.name == "note").exists(f => !f.isRequired && f.isOptional) shouldBe true
+
+    val json = service.generateDefaultJsonForMessage(msgType, includeDefaultFields = true)
+    json should include(""""order_id": """"")
+    json should not include "note"
   }
 }

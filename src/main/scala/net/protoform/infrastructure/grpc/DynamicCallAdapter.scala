@@ -547,7 +547,7 @@ class DynamicCallAdapter(
   private def printMessage(message: DynamicMessage, method: MethodSchema, callOptions: RpcCallOptions): String = {
     var printer = JsonFormat.printer()
     if (callOptions.includeDefaultFields) {
-      printer = printer.includingDefaultValueFields()
+      printer = printer.alwaysPrintFieldsWithNoPresence()
     }
     if (callOptions.preserveProtoFieldNames) {
       printer = printer.preservingProtoFieldNames()

@@ -13,13 +13,13 @@
 
 **ProtoForm** is a cross-platform desktop gRPC GUI client with zero-setup server reflection (`v1` + `v1alpha` fallback), default-visible dynamic forms, bi-directional form/JSON sync, auth profiles, full unary/streaming support, and standalone fat-JAR packaging (`~40 MB`).
 
-- **Stack**: Scala 3.3.7 (`-no-indent`), Java 25 LTS / JavaFX 25.0.5 (`StageStyle.EXTENDED` + `HeaderBar`), AtlantaFX 2.1.0, RichTextFX 0.11.7, Ikonli Feather, `grpc-netty-shaded` 1.64, Protobuf 3.25, Gson 2.10, ScalaTest 3.2.
+- **Stack**: Scala 3.3.7 (`-no-indent`), Java 25 LTS / JavaFX 25.0.5 (`StageStyle.EXTENDED` + `HeaderBar`), AtlantaFX 2.1.0, RichTextFX 0.11.7, Ikonli Feather, `grpc-netty-shaded` 1.75, Protobuf 4.33 (proto2, proto3, Editions 2023/2024), Wire 5.5, Gson 2.10, ScalaTest 3.2.
 - **Themes & Fonts**: ProtoForm Carbon (default), ProtoForm Paper, Primer, Nord, Cupertino; bundled `IBM Plex Sans` & `JetBrains Mono`.
 
 ```powershell
 sbt test                                     # Compile (with -no-indent) and run ScalaTest suite
 sbt assembly                                 # Build standalone fat JAR (net.protoform.Launcher)
-java -jar target/scala-3.3.7/protoform-1.0.0.jar  # Launch ProtoForm
+java -jar target/scala-3.3.7/protoform-1.2.0.jar  # Launch ProtoForm
 .\packaging\package-windows.ps1              # Build reduced-JRE jpackage bundle & zip
 sbt "demoServer/run"                         # Launch local demo gRPC server on 127.0.0.1:50051
 sbt "demoServer/test"                        # Run demoServer integration tests
@@ -35,7 +35,7 @@ See [`SYSTEM_REGISTRY.md`](SYSTEM_REGISTRY.md) for the complete file and test in
 - `core/` — Pure domain models (`model`, `schema`, `auth`, `call`, `workspace`, `error`); zero JavaFX/Netty imports.
 - `ports/` — Outbound port traits (`auth`, `infra`, `rpc`, `reflection`, `schema`, `storage`).
 - `application/` — Use-case services (`ConnectionService`, `ReflectionService`, `SchemaService`, `InvocationService`, `FormSchemaService`, `SuiteRunnerService`, `WorkspaceService`).
-- `infrastructure/` — Driven adapters (`NettyGrpcChannelAdapter`, `DynamicCallAdapter`, `GrpcServerReflectionAdapter`, `DescriptorRegistry`, `DescriptorSetSchemaAdapter`, `ProtocProtoSchemaAdapter`, `MetadataAuthInterceptor`, `DynamicAuthResolver`, `KubectlPortForwardAdapter`, `LocalJsonWorkspaceRepository`).
+- `infrastructure/` — Driven adapters (`NettyGrpcChannelAdapter`, `DynamicCallAdapter`, `GrpcServerReflectionAdapter`, `DescriptorRegistry`, `DescriptorSetSchemaAdapter`, `ProtocProtoSchemaAdapter`, `WireProtoSchemaAdapter`, `MetadataAuthInterceptor`, `DynamicAuthResolver`, `KubectlPortForwardAdapter`, `AesGcmSecretCipher`, `LocalJsonWorkspaceRepository`).
 - `ui/` — JavaFX presentation (`state`, `forms`, `editor`, `views`, `util`, `theme`) + `src/main/resources/{fonts,styles}/`.
 
 ---
@@ -47,7 +47,7 @@ See [`SYSTEM_REGISTRY.md`](SYSTEM_REGISTRY.md) for the complete file and test in
 2. **Agent-First Clean Code**: Keep files small and cohesive (~≤300 LOC); extract shared helpers (DRY); write minimal *why-only* comments (never narrate *what* code does); remove unused imports and dead code.
 3. **Hexagonal Boundaries**: `net.protoform.core` must remain 100% pure Scala with zero JavaFX, Protobuf, Netty, or gRPC transport imports. Infrastructure is accessed strictly through `net.protoform.ports`, with runtime Protobuf descriptors resolved via `DescriptorRegistry` and opaque `SchemaHandle`s.
 4. **Immutability & Concurrency**: Domain models are immutable case classes; mutable UI state lives only in JavaFX properties. Use atomic/synchronized state for channel pools, active streams, and workspace persistence.
-5. **Default-Value Transparency**: Always configure `JsonFormat.printer().includingDefaultValueFields().preservingProtoFieldNames()` unless toggled off by the user.
+5. **Default-Value Transparency**: Always configure `JsonFormat.printer().alwaysPrintFieldsWithNoPresence().preservingProtoFieldNames()` unless toggled off by the user.
 6. **Non-Blocking Streaming & Reflection**: Never block the FX thread with network I/O; maintain non-blocking `ActiveClientStream` callbacks and bounded timeouts.
 7. **Fat JAR & User-Space Sandbox**: Keep `assembly / mainClass := Some("net.protoform.Launcher")` in `build.sbt`. Persist state atomically and exclusively under `~/.protoform/` with zero admin privileges.
 

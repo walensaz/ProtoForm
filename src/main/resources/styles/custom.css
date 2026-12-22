@@ -930,7 +930,7 @@
     -fx-border-width: 1px;
     -fx-background-radius: 7px 7px 0 0;
     -fx-border-radius: 7px 7px 0 0;
-    -fx-padding: 7px 10px;
+    -fx-padding: 6px 9px;
     -fx-cursor: hand;
 }
 
@@ -951,7 +951,14 @@
     -fx-border-width: 0 1px 1px 2.5px;
     -fx-border-radius: 0 0 7px 7px;
     -fx-background-radius: 0 0 7px 7px;
-    -fx-padding: 4px 6px;
+    -fx-padding: 2px 4px;
+}
+
+.nested-message-pane-deep > .content {
+    -fx-border-width: 0 0 1px 2px;
+    -fx-border-radius: 0 0 0 6px;
+    -fx-background-radius: 0 0 0 6px;
+    -fx-padding: 2px 0 2px 3px;
 }
 
 .oneof-branch-box {
@@ -960,7 +967,7 @@
     -fx-border-width: 1px 1px 1px 2.5px;
     -fx-border-radius: 6px;
     -fx-background-radius: 6px;
-    -fx-padding: 8px 10px;
+    -fx-padding: 6px 8px;
 }
 
 .collection-item-row {
@@ -1970,6 +1977,14 @@
     -fx-padding: 9px 12px;
     -fx-border-color: -pf-border-subtle;
     -fx-border-width: 0 0 1px 0;
+}
+
+.message-field-row.nested-field-row {
+    -fx-padding: 7px 8px;
+}
+
+.message-field-row.deep-nested-field-row {
+    -fx-padding: 6px 4px;
 }
 
 .message-field-row:hover {

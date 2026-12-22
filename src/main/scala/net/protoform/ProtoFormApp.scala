@@ -122,7 +122,11 @@ class ProtoFormApp extends Application {
       workspaceService = workspaceService,
       kubePortForwardPort = Some(kubePortForwardAdapter)
     )
-    responsePane = new ResponsePane(appState, onPopOutRequested = () => popOutResponsePane())
+    responsePane = new ResponsePane(
+      appState,
+      onPopOutRequested = () => popOutResponsePane(),
+      onSaveEnvVariable = (key, value, isSecret) => saveResponseFieldToActiveEnvironment(key, value, isSecret)
+    )
     requestPane = new RequestPane(
       appState,
       connectionService,
@@ -881,6 +885,10 @@ class ProtoFormApp extends Application {
       () => openDrawerSection("workspaces")
     )
     scene.getAccelerators.put(
+      new KeyCodeCombination(KeyCode.C, KeyCombination.SHORTCUT_DOWN, KeyCombination.SHIFT_DOWN),
+      () => responsePane.copyResponseBody()
+    )
+    scene.getAccelerators.put(
       new KeyCodeCombination(KeyCode.L, KeyCombination.SHORTCUT_DOWN),
       () => targetBar.focusEndpoint()
     )
@@ -900,6 +908,29 @@ class ProtoFormApp extends Application {
         switchWorkbenchTab(next.id)
       }
     )
+  }
+
+  private def saveResponseFieldToActiveEnvironment(key: String, value: String, isSecret: Boolean): Unit = {
+    val activeOpt = Option(appState.activeEnvironment.get).flatten
+    val targetEnv = activeOpt.getOrElse {
+      val created = net.protoform.core.workspace.EnvironmentConfig(
+        id = java.util.UUID.randomUUID().toString,
+        name = "local",
+        endpoint = Option(targetBar.endpointCombo.getValue).map(_.trim).filter(_.nonEmpty).getOrElse("localhost:50051"),
+        useTls = targetBar.tlsToggle.isSelected
+      )
+      workspaceService.saveEnvironment(created)
+      workspaceService.setActiveEnvironment(Some(created.id))
+      created
+    }
+    val updatedSecrets = if (isSecret) targetEnv.secretVariableKeys + key else targetEnv.secretVariableKeys - key
+    val updatedEnv = targetEnv.copy(
+      variables = targetEnv.variables + (key -> value),
+      secretVariableKeys = updatedSecrets
+    )
+    workspaceService.saveEnvironment(updatedEnv)
+    appState.activeEnvironment.set(Some(updatedEnv))
+    appState.statusText.set(s"Saved {{$key}} to environment '${updatedEnv.name}'.")
   }
 
   private def isDescendantOf(node: javafx.scene.Node, ancestor: javafx.scene.Node): Boolean = {

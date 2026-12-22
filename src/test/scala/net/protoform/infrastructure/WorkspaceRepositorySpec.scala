@@ -3,7 +3,7 @@ package net.protoform.infrastructure
 import net.protoform.core.auth.{AuthPreset, AuthProfile, MetadataHeader}
 import net.protoform.core.error.DomainError
 import net.protoform.core.workspace.{AppSettings, CallHistoryEntry, EnvironmentConfig, ProjectExportBundle, SavedRequest, SavedWorkbenchTab, ServiceTemplate, WorkspaceData, WorkspaceProject}
-import net.protoform.infrastructure.storage.LocalJsonWorkspaceRepository
+import net.protoform.infrastructure.storage.{AesGcmSecretCipher, LocalJsonWorkspaceRepository}
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
@@ -13,6 +13,11 @@ import java.util.Comparator
 import scala.jdk.CollectionConverters._
 
 class WorkspaceRepositorySpec extends AnyFunSuite with Matchers {
+
+  private def newTestRepo(dir: Path): LocalJsonWorkspaceRepository = {
+    val testKey = Array.tabulate[Byte](32)(i => (i * 3 + 11).toByte)
+    new LocalJsonWorkspaceRepository(dir, AesGcmSecretCipher.withKeyBytes(testKey))
+  }
 
   private def withTempDir(testBody: Path => Unit): Unit = {
     val dir = Files.createTempDirectory("protoform-workspace-test-")
@@ -35,7 +40,7 @@ class WorkspaceRepositorySpec extends AnyFunSuite with Matchers {
 
   test("loadWorkspace returns default ProtoForm Carbon settings when file does not exist") {
     withTempDir { dir =>
-      val repo = new LocalJsonWorkspaceRepository(dir)
+      val repo = newTestRepo(dir)
       val loaded = repo.loadWorkspace().fold(err => fail(err.message), identity)
       loaded.settings.theme shouldBe "ProtoForm Carbon"
       loaded.settings.showDefaultValues shouldBe true
@@ -50,7 +55,7 @@ class WorkspaceRepositorySpec extends AnyFunSuite with Matchers {
 
   test("round-trip serializes settings, templates, payloads, auth profiles (including Custom), savedRequests, and defaultHeaders") {
     withTempDir { dir =>
-      val repo = new LocalJsonWorkspaceRepository(dir)
+      val repo = newTestRepo(dir)
       val template = ServiceTemplate(
         id = "test-tpl-1",
         name = "Create Order Valid",
@@ -205,6 +210,7 @@ class WorkspaceRepositorySpec extends AnyFunSuite with Matchers {
           s.close()
         }
       }
+      files.exists(_.endsWith(".tmp")) shouldBe false
       files shouldBe List("workspace.json")
 
       val loaded = repo.loadWorkspace().fold(err => fail(err.message), identity)
@@ -346,7 +352,7 @@ class WorkspaceRepositorySpec extends AnyFunSuite with Matchers {
           |}""".stripMargin
 
       Files.write(dir.resolve("workspace.json"), json.getBytes(StandardCharsets.UTF_8))
-      val repo = new LocalJsonWorkspaceRepository(dir)
+      val repo = newTestRepo(dir)
       val loaded = repo.loadWorkspace().fold(err => fail(err.message), identity)
 
       loaded.settings shouldBe AppSettings(theme = "ProtoForm Carbon", showDefaultValues = true, lastEndpoint = "localhost:50051", lastUseTls = false)
@@ -372,7 +378,7 @@ class WorkspaceRepositorySpec extends AnyFunSuite with Matchers {
   test("loadWorkspace normalizes legacy FlexRPC theme names to ProtoForm") {
     withTempDir { dir =>
       Files.write(dir.resolve("workspace.json"), """{"settings":{"theme":"FlexRPC Paper"}}""".getBytes(StandardCharsets.UTF_8))
-      val repo = new LocalJsonWorkspaceRepository(dir)
+      val repo = newTestRepo(dir)
       val loaded = repo.loadWorkspace().fold(err => fail(err.message), identity)
       loaded.settings.theme shouldBe "ProtoForm Paper"
     }
@@ -380,7 +386,7 @@ class WorkspaceRepositorySpec extends AnyFunSuite with Matchers {
 
   test("loadWorkspace returns StorageFailure on malformed JSON or non-object root") {
     withTempDir { dir =>
-      val repo = new LocalJsonWorkspaceRepository(dir)
+      val repo = newTestRepo(dir)
 
       Files.write(dir.resolve("workspace.json"), "{broken json".getBytes(StandardCharsets.UTF_8))
       repo.loadWorkspace() should matchPattern { case Left(DomainError.StorageFailure("parse", _, _)) => }

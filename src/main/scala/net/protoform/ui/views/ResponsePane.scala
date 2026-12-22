@@ -1,17 +1,20 @@
 package net.protoform.ui.views
 
+import javafx.animation.PauseTransition
 import javafx.application.Platform
 import javafx.beans.property.{SimpleLongProperty, SimpleStringProperty}
 import javafx.collections.FXCollections
 import javafx.collections.transformation.FilteredList
 import javafx.geometry.{Insets, Pos}
 import javafx.scene.control._
-import javafx.scene.input.{Clipboard, ClipboardContent, KeyCode, KeyEvent}
+import javafx.scene.input.{Clipboard, ClipboardContent, KeyCode, KeyEvent, MouseButton, MouseEvent}
 import javafx.scene.layout._
-import net.protoform.core.call.{RpcCall, RpcCallStatus, StreamChunk, StreamDirection}
+import javafx.util.Duration
+import net.protoform.core.call.{ResponseFieldExtractor, RpcCall, RpcCallStatus, StreamChunk, StreamDirection}
 import net.protoform.ui.editor.{CodeSearchBar, JsonCodeArea}
 import net.protoform.ui.state.{AppState, PinnedResponse, WorkbenchTabSession}
-import net.protoform.ui.util.TabDragSupport
+import net.protoform.ui.util.{CustomDialogStage, TabDragSupport}
+import org.fxmisc.richtext.model.TwoDimensional
 import org.kordamp.ikonli.feather.Feather
 import org.kordamp.ikonli.javafx.FontIcon
 
@@ -22,7 +25,8 @@ import scala.jdk.CollectionConverters._
 
 class ResponsePane(
   appState: AppState,
-  onPopOutRequested: () => Unit = () => ()
+  onPopOutRequested: () => Unit = () => (),
+  onSaveEnvVariable: (String, String, Boolean) => Unit = (_, _, _) => ()
 ) extends VBox(8) {
   private val timeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss.SSS").withZone(ZoneId.systemDefault())
   setPadding(new Insets(10))
@@ -44,9 +48,31 @@ class ResponsePane(
   val headerSpacer = new Region()
   HBox.setHgrow(headerSpacer, Priority.ALWAYS)
 
+  def copyResponseBody(): Unit = copyCurrentBody()
+
   private def copyCurrentBody(): Unit = {
-    copyToClipboard(bodyCodeArea.getText)
+    val text = bodyCodeArea.getText
+    if (text == null || text.isEmpty) {
+      appState.statusText.set("No response body to copy.")
+      return
+    }
+    copyToClipboard(text)
     appState.statusText.set("Copied response body to clipboard.")
+    flashCopiedFeedback()
+  }
+
+  private val copiedFlashPause = new PauseTransition(Duration.millis(1200))
+  copiedFlashPause.setOnFinished { _ =>
+    copyIconBtn.setGraphic(FontIcon.of(Feather.COPY, 13))
+    copyButton.setGraphic(FontIcon.of(Feather.COPY, 13))
+    copyButton.setText("Copy Body")
+  }
+
+  private def flashCopiedFeedback(): Unit = {
+    copyIconBtn.setGraphic(FontIcon.of(Feather.CHECK, 13))
+    copyButton.setGraphic(FontIcon.of(Feather.CHECK, 13))
+    copyButton.setText("Copied")
+    copiedFlashPause.playFromStart()
   }
 
   private def pinCurrentResponse(): Unit = {
@@ -77,7 +103,7 @@ class ResponsePane(
   val copyIconBtn = new Button("", FontIcon.of(Feather.COPY, 13))
   copyIconBtn.getStyleClass.addAll("small", "subtle", "icon-only-btn", "interactive-hand")
   copyIconBtn.setMinWidth(Region.USE_PREF_SIZE)
-  copyIconBtn.setTooltip(new Tooltip("Copy Response Body"))
+  copyIconBtn.setTooltip(new Tooltip("Copy Response Body (Ctrl+Shift+C)"))
   copyIconBtn.setOnAction(_ => copyCurrentBody())
 
   val popOutIconBtn = new Button("", FontIcon.of(Feather.EXTERNAL_LINK, 13))
@@ -223,6 +249,7 @@ class ResponsePane(
 
   // Tab 1: Body
   val bodyCodeArea = new JsonCodeArea(editable = false)
+  installBodyContextMenu()
   val bodySearchBar = new CodeSearchBar(bodyCodeArea, placeholder = "Find in response body…")
   private val emptyBodyIcon = FontIcon.of(Feather.INBOX, 22)
   emptyBodyIcon.getStyleClass.add("empty-state-icon")
@@ -638,6 +665,142 @@ class ResponsePane(
       }
       row
     }
+  }
+
+  private def installBodyContextMenu(): Unit = {
+    val copyAllItem = new MenuItem("Copy Full Response (Ctrl+Shift+C)", FontIcon.of(Feather.COPY, 12))
+    copyAllItem.setOnAction(_ => copyCurrentBody())
+
+    val copySelItem = new MenuItem("Copy Selected Text", FontIcon.of(Feather.CLIPBOARD, 12))
+    copySelItem.setOnAction { _ =>
+      val sel = Option(bodyCodeArea.codeArea.getSelectedText).getOrElse("")
+      if (sel.nonEmpty) {
+        copyToClipboard(sel)
+        appState.statusText.set("Copied selection to clipboard.")
+      }
+    }
+
+    val copyFieldItem = new MenuItem("Copy Field Value", FontIcon.of(Feather.CODE, 12))
+    val saveEnvItem = new MenuItem("Save Field to Environment {{var}}…", FontIcon.of(Feather.SLIDERS, 12))
+    val fieldSep = new SeparatorMenuItem()
+
+    var currentField: Option[(String, String)] = None
+    var clickedParagraph: Option[Int] = None
+
+    bodyCodeArea.codeArea.addEventFilter(MouseEvent.MOUSE_PRESSED, (ev: MouseEvent) => {
+      if (ev.getButton == MouseButton.SECONDARY || ev.isSecondaryButtonDown) {
+        val hit = bodyCodeArea.codeArea.hit(ev.getX, ev.getY)
+        val charIdx = hit.getCharacterIndex
+        if (charIdx.isPresent) {
+          val pos = bodyCodeArea.codeArea.offsetToPosition(charIdx.getAsInt, TwoDimensional.Bias.Forward)
+          clickedParagraph = Some(pos.getMajor)
+        } else {
+          clickedParagraph = None
+        }
+      }
+    })
+
+    copyFieldItem.setOnAction { _ =>
+      currentField.foreach { case (k, v) =>
+        copyToClipboard(v)
+        appState.statusText.set(s"Copied value of '$k' to clipboard.")
+      }
+    }
+
+    saveEnvItem.setOnAction { _ =>
+      currentField.foreach { case (k, v) =>
+        promptSaveFieldToEnvironment(k, v)
+      }
+    }
+
+    val menu = new ContextMenu(copyAllItem, copySelItem, fieldSep, copyFieldItem, saveEnvItem)
+    menu.setOnShowing { _ =>
+      val hasBody = Option(bodyCodeArea.getText).exists(_.nonEmpty)
+      copyAllItem.setDisable(!hasBody)
+      val hasSel = Option(bodyCodeArea.codeArea.getSelectedText).exists(_.nonEmpty)
+      copySelItem.setDisable(!hasSel)
+
+      val paraIdx = clickedParagraph.getOrElse(bodyCodeArea.codeArea.getCurrentParagraph)
+      clickedParagraph = None
+      val lineText =
+        if (paraIdx >= 0 && paraIdx < bodyCodeArea.codeArea.getParagraphs.size())
+          bodyCodeArea.codeArea.getParagraph(paraIdx).getText
+        else ""
+      currentField = ResponseFieldExtractor.extractFieldFromLine(lineText)
+
+      currentField match {
+        case Some((k, _)) =>
+          copyFieldItem.setText(s"Copy Field Value ($k)")
+          saveEnvItem.setText(s"Save '$k' to Environment {{var}}…")
+          fieldSep.setVisible(true)
+          copyFieldItem.setVisible(true)
+          saveEnvItem.setVisible(true)
+        case None =>
+          fieldSep.setVisible(false)
+          copyFieldItem.setVisible(false)
+          saveEnvItem.setVisible(false)
+      }
+    }
+    bodyCodeArea.codeArea.setContextMenu(menu)
+  }
+
+  private def promptSaveFieldToEnvironment(defaultKey: String, defaultValue: String): Unit = {
+    val keyField = new TextField(defaultKey)
+    keyField.setPromptText("variable_name")
+    val valField = new TextField(defaultValue)
+    valField.setPromptText("value")
+    val secretCb = new CheckBox("Mark as Secret (encrypt at rest in workspace.json)")
+    secretCb.getStyleClass.add("interactive-hand")
+    val lowerKey = defaultKey.toLowerCase
+    secretCb.setSelected(lowerKey.contains("token") || lowerKey.contains("secret") || lowerKey.contains("password") || lowerKey.contains("key"))
+
+    val envName = Option(appState.activeEnvironment.get).flatten.map(_.name).getOrElse("local (will be created)")
+    val envInfo = new Label(s"Target Environment: $envName")
+    envInfo.getStyleClass.add("form-subtext")
+
+    val form = new VBox(
+      8,
+      envInfo,
+      new Label("Variable Name:") { getStyleClass.add("form-label") },
+      keyField,
+      new Label("Value:") { getStyleClass.add("form-label") },
+      valField,
+      secretCb
+    )
+    form.setPadding(new Insets(14))
+
+    val cancelBtn = new Button("Cancel")
+    cancelBtn.getStyleClass.addAll("subtle", "interactive-hand")
+    val saveBtn = new Button("Save Variable", FontIcon.of(Feather.CHECK, 12))
+    saveBtn.getStyleClass.addAll("accent", "interactive-hand")
+    saveBtn.setDefaultButton(true)
+    val sp = new Region(); HBox.setHgrow(sp, Priority.ALWAYS)
+    val footer = new HBox(8, sp, cancelBtn, saveBtn)
+    footer.setAlignment(Pos.CENTER_RIGHT)
+    footer.setPadding(new Insets(10, 14, 10, 14))
+    footer.getStyleClass.add("dialog-footer-bar")
+
+    val stage = CustomDialogStage.createStage(
+      title = "Save to Environment Variable",
+      subtitle = Some("Use as {{variable_name}} in endpoints, headers, auth, or request JSON"),
+      iconCode = Feather.SLIDERS,
+      content = form,
+      footer = Some(footer),
+      prefWidth = 440,
+      prefHeight = 290,
+      minWidth = 360,
+      minHeight = 250,
+      resizable = false
+    )
+    cancelBtn.setOnAction(_ => stage.close())
+    saveBtn.setOnAction { _ =>
+      val cleanKey = Option(keyField.getText).map(_.trim).getOrElse("")
+      if (cleanKey.nonEmpty) {
+        onSaveEnvVariable(cleanKey, Option(valField.getText).getOrElse(""), secretCb.isSelected)
+        stage.close()
+      }
+    }
+    stage.showAndWait()
   }
 
   private def copyToClipboard(text: String): Unit = {

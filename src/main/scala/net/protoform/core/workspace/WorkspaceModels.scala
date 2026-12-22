@@ -1,6 +1,7 @@
 package net.protoform.core.workspace
 
 import net.protoform.core.auth.{AuthPreset, AuthProfile, MetadataHeader}
+import net.protoform.core.model.ProxyConfig
 
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
@@ -46,7 +47,8 @@ final case class AppSettings(
   skippedUpdateVersion: Option[String] = None,
   requestTabOrder: List[String] = List("form", "json", "auth"),
   responseTabOrder: List[String] = List("resp-body", "resp-headers", "resp-stream"),
-  navTabOrder: List[String] = List("services", "templates", "history")
+  navTabOrder: List[String] = List("services", "templates", "history"),
+  defaultProxy: ProxyConfig = ProxyConfig()
 )
 
 final case class ServiceTemplate(
@@ -110,7 +112,9 @@ final case class EnvironmentConfig(
   customCaCertPath: Option[String] = None,
   clientCertPath: Option[String] = None,
   clientKeyPath: Option[String] = None,
-  variables: Map[String, String] = Map.empty
+  variables: Map[String, String] = Map.empty,
+  secretVariableKeys: Set[String] = Set.empty,
+  proxyOverride: Option[ProxyConfig] = None
 )
 
 final case class SavedWorkbenchTab(

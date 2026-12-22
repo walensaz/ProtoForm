@@ -120,12 +120,14 @@ class TargetBarControl(
     val useTls = tlsToggle.isSelected
     val settings = workspaceService.getSettings
     val activeEnv = Option(appState.activeEnvironment.get).flatten
+    val effectiveProxy = activeEnv.flatMap(_.proxyOverride).getOrElse(settings.defaultProxy)
     EndpointTarget.parse(resolvedEndpoint, useTls).map { base =>
       base.copy(
         tlsCertPath = activeEnv.flatMap(_.customCaCertPath).orElse(settings.customCaCertPath),
         insecureSkipTlsVerify = activeEnv.map(_.insecureSkipTlsVerify).getOrElse(settings.insecureSkipTlsVerify),
         clientCertPath = activeEnv.flatMap(_.clientCertPath).orElse(settings.clientCertPath),
-        clientKeyPath = activeEnv.flatMap(_.clientKeyPath).orElse(settings.clientKeyPath)
+        clientKeyPath = activeEnv.flatMap(_.clientKeyPath).orElse(settings.clientKeyPath),
+        proxyConfig = Some(effectiveProxy)
       )
     }
   }

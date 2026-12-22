@@ -49,6 +49,11 @@ class DynamicFormView(
 
     override def resetToDefault(): Unit = {
       optionalCheck.foreach(_.setSelected(false))
+      ctrl match {
+        case nested: NestedMessageControl if optionalCheck.isDefined =>
+          nested.titledPane.setExpanded(false)
+        case _ => ()
+      }
       ctrl.resetToDefault()
       refreshBadge()
     }
@@ -135,7 +140,10 @@ class DynamicFormView(
   private val entries = ListBuffer.empty[FormEntry]
   private val changeListeners = ListBuffer.empty[() => Unit]
 
-  setPadding(new Insets(if (isNested) 2 else 0))
+  setPadding(Insets.EMPTY)
+  if (isNested) {
+    setMinWidth(210)
+  }
   getStyleClass.add("dynamic-form-view")
 
   buildFields()
@@ -183,7 +191,8 @@ class DynamicFormView(
             val oneofCtrl = new OneofFieldControl(
               groupName,
               oneofFields,
-              branchField => createFieldControl(branchField, nextVisited, depth + 1)
+              branchField => createFieldControl(branchField, nextVisited, depth + 1),
+              depth = depth
             )
             oneofCtrl.setAdvancedMode(advancedBadges)
             oneofCtrl.onValueChanged(() => notifyChanged())
@@ -199,26 +208,39 @@ class DynamicFormView(
             cb.setSelected(false)
             cb.setTooltip(new Tooltip("Enable to include this optional field in the request"))
             ctrl.getNode.disableProperty().bind(cb.selectedProperty().not())
+            ctrl match {
+              case nested: NestedMessageControl => nested.titledPane.setExpanded(false)
+              case _                            => ()
+            }
             Some(cb)
           } else None
 
           val defaultBadge = new Label(if (field.isOptional) "optional" else "default")
           defaultBadge.getStyleClass.addAll("badge-field-num", "badge-default")
+          defaultBadge.setMinWidth(Region.USE_PREF_SIZE)
 
           val typeBadge = new Label(formatFieldType(field))
           typeBadge.getStyleClass.addAll("badge-type", getFieldTypeBadgeClass(field))
+          typeBadge.setMinWidth(Region.USE_PREF_SIZE)
 
           val numberBadge = new Label(s"#${field.number}")
           numberBadge.getStyleClass.add("badge-field-num")
+          numberBadge.setMinWidth(Region.USE_PREF_SIZE)
 
           val optPrefix = if (field.isOptional) "optional " else ""
           val compactMetaLabel = new Label(s"$optPrefix${formatFieldType(field)} · #${field.number}")
           compactMetaLabel.getStyleClass.add("field-meta-mono")
+          compactMetaLabel.setMinWidth(0)
+          compactMetaLabel.setTextOverrun(OverrunStyle.ELLIPSIS)
 
           val entry = SingleFieldEntry(field, ctrl, optionalCheck, defaultBadge, typeBadge, numberBadge, compactMetaLabel)
           entry.setAdvancedMode(advancedBadges)
           optionalCheck.foreach { cb =>
-            cb.selectedProperty().addListener { (_, _, _) =>
+            cb.selectedProperty().addListener { (_, _, selected) =>
+              ctrl match {
+                case nested: NestedMessageControl => nested.titledPane.setExpanded(selected)
+                case _                            => ()
+              }
               entry.refreshBadge()
               notifyChanged()
             }
@@ -231,12 +253,19 @@ class DynamicFormView(
 
           val fieldRow = new VBox(6)
           fieldRow.getStyleClass.add("message-field-row")
+          if (depth >= 2) {
+            fieldRow.getStyleClass.add("deep-nested-field-row")
+          } else if (isNested) {
+            fieldRow.getStyleClass.add("nested-field-row")
+          }
 
           val header = new HBox(7)
           header.setAlignment(Pos.CENTER_LEFT)
 
           val nameLabel = new Label(field.name)
           nameLabel.getStyleClass.add("form-label")
+          nameLabel.setMinWidth(48)
+          nameLabel.setTextOverrun(OverrunStyle.ELLIPSIS)
           nameLabel.setTooltip(new Tooltip(s"Proto field: ${messageType.fullName}.${field.name} (#${field.number}), jsonName: ${field.jsonName}"))
 
           val headerSpacer = new Region()
@@ -441,9 +470,14 @@ class NestedMessageControl(
   initialAdvancedBadges: Boolean = false
 ) extends FieldInputControl {
   val subForm = new DynamicFormView(messageType, isNested = true, visitedTypes = visitedTypes, depth = depth, initialAdvancedBadges = initialAdvancedBadges)
-  val titledPane = new TitledPane(s"${messageType.simpleName} (Message)", subForm)
+  private val fieldCount = messageType.fields().size
+  private val titleText = s"${messageType.simpleName} ($fieldCount ${if (fieldCount == 1) "field" else "fields"})"
+  val titledPane = new TitledPane(titleText, subForm)
   titledPane.getStyleClass.add("nested-message-pane")
-  titledPane.setExpanded(true)
+  if (depth >= 2) {
+    titledPane.getStyleClass.add("nested-message-pane-deep")
+  }
+  titledPane.setExpanded(depth < 2)
 
   override def getNode: Node = titledPane
   override def getValueJson: String = getValueJson(includeDefaults = true, preserveProtoFieldNames = true)
@@ -466,7 +500,8 @@ class NestedMessageControl(
 class OneofFieldControl(
   groupName: String,
   fields: List[FieldSchema],
-  controlFactory: FieldSchema => FieldInputControl
+  controlFactory: FieldSchema => FieldInputControl,
+  depth: Int = 0
 ) {
   private val UnsetOption = "[None / Unset]"
   private val branchControls: Map[String, (FieldSchema, FieldInputControl)] =
@@ -479,23 +514,33 @@ class OneofFieldControl(
 
   val container = new VBox(6)
   container.getStyleClass.add("message-field-row")
+  if (depth >= 2) {
+    container.getStyleClass.add("deep-nested-field-row")
+  } else if (depth >= 1) {
+    container.getStyleClass.add("nested-field-row")
+  }
 
   private val header = new HBox(8)
   header.setAlignment(Pos.CENTER_LEFT)
   private val titleLabel = new Label(s"oneof $groupName")
   titleLabel.getStyleClass.add("form-label")
+  titleLabel.setMinWidth(48)
+  titleLabel.setTextOverrun(OverrunStyle.ELLIPSIS)
   private val badge = new Label("oneof")
   badge.getStyleClass.addAll("badge-type", "badge-type-enum")
+  badge.setMinWidth(Region.USE_PREF_SIZE)
   private val spacer = new Region()
   HBox.setHgrow(spacer, Priority.ALWAYS)
   private val stateBadge = new Label("unset")
   stateBadge.getStyleClass.addAll("badge-field-num", "badge-default")
+  stateBadge.setMinWidth(Region.USE_PREF_SIZE)
 
   private val branchCombo = new ComboBox[String]()
   branchCombo.getStyleClass.addAll("small", "interactive-hand")
+  branchCombo.setMinWidth(110)
   branchCombo.getItems.add(UnsetOption)
   branchCombo.getItems.addAll(fields.map(_.name).asJava)
-  branchCombo.setValue(fields.headOption.map(_.name).getOrElse(UnsetOption))
+  branchCombo.setValue(UnsetOption)
 
   header.getChildren.addAll(titleLabel, badge, spacer, stateBadge, branchCombo)
 
@@ -555,13 +600,9 @@ class OneofFieldControl(
   }
 
   def collectEntry(includeDefaults: Boolean, preserveProtoFieldNames: Boolean): Option[(String, String)] = {
-    Option(branchCombo.getValue).flatMap(branchControls.get).flatMap { case (field, ctrl) =>
-      if (!includeDefaults && ctrl.isDefaultValue && isUnset) {
-        None
-      } else {
-        val key = if (preserveProtoFieldNames) field.name else field.jsonName
-        Some(key -> ctrl.getValueJson(includeDefaults, preserveProtoFieldNames))
-      }
+    Option(branchCombo.getValue).flatMap(branchControls.get).map { case (field, ctrl) =>
+      val key = if (preserveProtoFieldNames) field.name else field.jsonName
+      key -> ctrl.getValueJson(includeDefaults, preserveProtoFieldNames)
     }
   }
 
@@ -580,7 +621,7 @@ class OneofFieldControl(
 
   def resetToDefault(): Unit = {
     branchControls.values.foreach(_._2.resetToDefault())
-    branchCombo.setValue(fields.headOption.map(_.name).getOrElse(UnsetOption))
+    branchCombo.setValue(UnsetOption)
     refreshStateBadge()
   }
 

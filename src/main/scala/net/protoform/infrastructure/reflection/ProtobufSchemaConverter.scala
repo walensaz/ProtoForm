@@ -112,6 +112,9 @@ object ProtobufSchemaConverter {
     val protoType = resolveProtoType(fd)
     val defaultValue = resolveDefaultValue(fd, protoType)
     val oneof = Option(fd.getRealContainingOneof).map(_.getName)
+    // Explicit-presence fields (proto2 optional, proto3 optional, singular messages/WKTs)
+    // are opt-in (None by default); real oneofs are handled by OneofFieldControl.
+    val isExplicitOptional = fd.hasPresence && oneof.isEmpty && !fd.isRequired
 
     FieldSchema(
       name = fd.getName,
@@ -123,7 +126,7 @@ object ProtobufSchemaConverter {
       defaultValue = defaultValue,
       oneofGroup = oneof,
       documentation = None,
-      isOptional = fd.toProto.getProto3Optional
+      isOptional = isExplicitOptional
     )
   }
 

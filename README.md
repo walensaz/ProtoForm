@@ -6,7 +6,7 @@
     <a href="https://github.com/walensaz/ProtoForm/releases"><img src="https://img.shields.io/github/v/release/walensaz/ProtoForm?style=flat-square&color=0f766e" alt="Latest Release" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue?style=flat-square" alt="GPL-3.0 License" /></a>
     <img src="https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-475569?style=flat-square" alt="Platforms" />
-    <img src="https://img.shields.io/badge/built%20with-Scala%203%20%2B%20JavaFX%2021-334155?style=flat-square" alt="Scala 3 + JavaFX 21" />
+    <img src="https://img.shields.io/badge/built%20with-Scala%203%20%2B%20JavaFX%2025-334155?style=flat-square" alt="Scala 3 + JavaFX 25" />
   </p>
 </div>
 
@@ -26,10 +26,10 @@ Most gRPC tools force you into one of two compromises: hunt down `.proto` files 
 
 **ProtoForm** treats your gRPC server's schema as an interactive, strongly-typed form right from launch:
 
-* **Zero-Setup Introspection**: Point at an endpoint and hit Introspect (`↻`). Server Reflection (`v1` with automatic `v1alpha` fallback) builds your entire service tree without `.proto` files—or load `.desc`/`.binpb`, raw `.proto` files (`protoc`), or tunnel straight into Kubernetes via `kubectl port-forward`.
-* **No Hidden Protobuf Defaults**: Every scalar, `enum`, `oneof`, `repeated`, `map`, `Timestamp`, `Duration`, `FieldMask`, and `bytes` field renders immediately with its default value and stays synchronized bi-directionally with the JSON editor.
-* **Built for Real Workflows & QA**: Switch between `dev`/`staging`/`prod` environments with `{{var}}` interpolation, share reusable Auth Profiles (`API Key`, `Bearer`, `Basic`, `Google Cloud`, `Signed JWT`), diff responses against pinned baselines, replay client/bidi JSONL stream scripts, and run automated QA Suites.
-* **100% Local, Zero Lock-In**: No accounts, no telemetry, no admin rights required. All workspaces, templates, and history persist atomically as readable JSON under `~/.protoform/`.
+* **Zero-Setup Introspection**: Point at an endpoint and hit Introspect (`↻`). Server Reflection (`v1` with automatic `v1alpha` fallback) builds your entire service tree without `.proto` files—or load `.desc`/`.binpb`, raw `.proto` files (built-in pure-JVM parser or `protoc` for Protobuf Editions 2023/2024), or tunnel straight into Kubernetes via `kubectl port-forward`.
+* **Precision Protobuf Forms**: Plain scalars, `enum`, `repeated`, `map`, `Timestamp`, `Duration`, `FieldMask`, and `bytes` sync bi-directionally with JSON, while explicit-presence optional fields (`proto2 optional`, `proto3 optional`, singular sub-messages/WKTs) and `oneof` groups stay cleanly opt-in (`None` by default) with collapsible nested cards.
+* **Built for Real Workflows & QA**: Switch between `dev`/`staging`/`prod` environments with `{{var}}` interpolation, per-environment HTTP CONNECT proxy overrides, reusable Auth Profiles (`API Key`, `Bearer`, `Basic`, `Google Cloud`, `Signed JWT`), quick `Ctrl+Shift+C` response copy & right-click field-to-`{{var}}` capture, response diffing, JSONL stream script replay, and automated QA Suites.
+* **100% Local, Encrypted Secrets, Zero Admin Rights**: No accounts, no telemetry, no admin rights required. Workspaces persist atomically under `~/.protoform/`, with tokens, passwords, and secret variables encrypted at rest via AES-256-GCM (OS credential-protected key) and redacted on export.
 
 ---
 
@@ -39,10 +39,10 @@ Most gRPC tools force you into one of two compromises: hunt down `.proto` files 
 |---|---|
 | **Explore an unfamiliar microservice** | Server Reflection (`v1` + `v1alpha`), `grpc.health.v1.Health` probe, `Ctrl+K` Quick Jump across methods, and default-populated dynamic forms. |
 | **Debug services running in Kubernetes** | Built-in `kubectl` context/namespace/service/pod selector & port-forward tunnel directly in the target bar. |
-| **Test complex payloads & `oneof`s** | Bi-directional Form ↔ JSON editing, explicit `proto3 optional` checkboxes, `Timestamp` (`Now`), `Duration` presets, `FieldMask`, and binary `bytes` file picker. |
+| **Test complex payloads & `oneof`s** | Bi-directional Form ↔ JSON editing, opt-in checkboxes for explicit-presence fields (`proto2`/`proto3 optional` & singular messages), unset-by-default `oneof`s, `Timestamp` (`Now`), `Duration` presets, `FieldMask`, `bytes` file picker, and Protobuf Editions (2023/2024). |
 | **Test streaming RPCs** | Unary, Server Streaming, Client Streaming, and Bidirectional Streaming with `↑ SENT` / `↓ RECV` timeline and JSONL/JSON-array Stream Script Replay. |
-| **Authenticate with cloud or internal APIs** | Reusable project/global Auth Profiles: `API Key`, `Bearer Token`, `Basic Auth`, `Google Cloud` (ADC / Service Account), `Signed JWT` (`HS256`/`RS256`), plus custom CA & mTLS. |
-| **Run smoke / regression checks** | Save foldered QA Templates with expected gRPC status codes, run batch suites, inspect diffs against pinned baselines, and export Markdown/JSON reports. |
+| **Authenticate & route across environments** | Reusable project/global Auth Profiles (`API Key`, `Bearer`, `Basic`, `Google Cloud`, `Signed JWT`), AES-256-GCM encrypted secret storage, custom CA & mTLS, plus global & per-environment HTTP proxy (`Direct` / `System` / `Custom` + `NO_PROXY`). |
+| **Chain calls & run regression checks** | Quick copy (`Ctrl+Shift+C`) & right-click Save Field to Environment `{{var}}`, foldered QA Templates with expected status codes, batch Suite Runner, baseline Response Diff, and Markdown/JSON report export. |
 | **Hand off calls to scripts or teammates** | Export any call (with TLS/mTLS, headers, and streaming) to runnable **Python (`grpcio` stubs or `grpcio-reflection`)** or **`grpcurl`**, and import `grpcurl` commands back in 1 click. |
 | **Customize your workspace** | 7 runtime themes (led by **ProtoForm Carbon** and **ProtoForm Paper**), multi-tab workbench, drag-and-drop panes, and pop-out `ResponsePane`. |
 
@@ -75,7 +75,7 @@ curl -fsSL https://raw.githubusercontent.com/walensaz/ProtoForm/master/packaging
 
 - **macOS**: Downloads the portable `.zip`, extracts `ProtoForm.app` with `ditto` to `/Applications` (or `~/Applications`), clears any quarantine attribute, and links `~/.local/bin/protoform`.
 - **Linux**: Downloads the portable `.zip`, extracts the self-contained runtime to `~/.local/share/protoform`, and symlinks `~/.local/bin/protoform`.
-- Pin a specific version with `PROTOFORM_VERSION=1.0.0 curl -fsSL ... | sh`.
+- Pin a specific version with `PROTOFORM_VERSION=1.2.0 curl -fsSL ... | sh`.
 
 ### Windows (PowerShell / `curl.exe`)
 
@@ -98,7 +98,7 @@ curl.exe -fsSL https://raw.githubusercontent.com/walensaz/ProtoForm/master/packa
 Pre-built native installers (`.msi`, `.dmg`, `.deb`), portable archives, and the universal fat JAR are available on the [GitHub Releases](https://github.com/walensaz/ProtoForm/releases) page. If you already have Java 25 LTS installed:
 
 ```bash
-java -jar protoform-1.0.0.jar
+java -jar protoform-1.2.0.jar
 ```
 
 ---
@@ -115,8 +115,8 @@ java -jar protoform-1.0.0.jar
 
 ```bash
 sbt test                                          # Run ScalaTest suite
-sbt assembly                                      # Build target/scala-3.3.7/protoform-1.0.0.jar
-java -jar target/scala-3.3.7/protoform-1.0.0.jar    # Launch ProtoForm
+sbt assembly                                      # Build target/scala-3.3.7/protoform-1.2.0.jar
+java -jar target/scala-3.3.7/protoform-1.2.0.jar    # Launch ProtoForm
 sbt "demoServer/run"                              # Start local gRPC sandbox server on 127.0.0.1:50051
 ```
 

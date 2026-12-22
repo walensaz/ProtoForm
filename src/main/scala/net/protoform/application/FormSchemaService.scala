@@ -3,7 +3,6 @@ package net.protoform.application
 import com.google.gson.{GsonBuilder, JsonParser}
 import net.protoform.core.schema.{FieldSchema, MethodSchema, ProtoType}
 
-import scala.collection.mutable
 import scala.util.control.NonFatal
 
 object FormSchemaService {
@@ -86,16 +85,8 @@ class FormSchemaService {
       case None if depth >= MaxRecursionDepth || visited.contains(message.fullName) =>
         "{}"
       case None =>
-        val seenOneofs = mutable.Set.empty[String]
         val fields = message.fields().filter { field =>
-          if (field.isOptional) {
-            false
-          } else {
-            field.oneofGroup match {
-              case Some(groupName) => seenOneofs.add(groupName)
-              case None            => true
-            }
-          }
+          !field.isOptional && field.oneofGroup.isEmpty
         }
 
         if (fields.isEmpty) {

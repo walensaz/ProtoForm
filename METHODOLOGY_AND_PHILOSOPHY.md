@@ -100,7 +100,7 @@ Protobuf v3 omits zero-value fields on the wire and in default JSON output, whic
      .preservingProtoFieldNames()
      .print(dynamicMessage)
    ```
-   `FormSchemaService` guards cyclic/recursive messages (visited set + max depth 8), respects `oneof` exclusivity (`getRealContainingOneof`), and falls back safely for well-known types like unset `google.protobuf.Value`.
+   `FormSchemaService` guards cyclic/recursive messages (visited set + max depth 8), omits explicit-presence opt-in fields (`isOptional`) and `oneof` groups (`getRealContainingOneof`) by default, and falls back safely for well-known types like unset `google.protobuf.Value`.
 
 ---
 
@@ -181,7 +181,8 @@ Tracks backend capabilities and architectural follow-ups (see `COMPONENTS.md` fo
 - **P1 — Raw `.proto` Source Loader**: Added `ProtoSourceParserPort` and `ProtocProtoSchemaAdapter` (`protoc --descriptor_set_out --include_imports -I...`) with remembered `-I` include roots.
 - **P2 — Named Environments, QA Suite Runner, Response Diffing, Stream Replay & Well-Known Widgets**: Implemented `EnvironmentConfig` + `VariableInterpolator` (`{{var}}`), `SuiteRunnerService` (`expectedStatus` assertions + Markdown/JSON reports), `JsonDiff` (LCS line diff + structural JSON deltas), `StreamScriptParser`/`StreamScriptPane`, and `WellKnownTypeHelper`/controls.
 - **1.0.0 Release Packaging & Python Code Export**: Added `PythonSnippetGenerator` (`Stubs` + `Reflection`), `GrpcurlFormatter`, `CodeExportDialog`, multi-resolution app icons (`packaging/generate_icons.py` + `ThemeManager.applyStageIcons`), reduced-JRE `jpackage` scripts (`packaging/package-windows.ps1`, `packaging/package-unix.sh`), `curl`/PowerShell installers (`packaging/install.sh`, `packaging/install.ps1`), `.github/workflows/release.yml`, `README.md`, and GPL-3.0 `LICENSE`.
+- **1.1.0–1.2.0 Pure-JVM `.proto`, Encrypted Vault, Protobuf Editions, Proxies & Quick Response Capture**: Added Square Wire pure-JVM `.proto` fallback (`WireProtoSchemaAdapter`), user-space AES-256-GCM encrypted secrets (`AesGcmSecretCipher` with Windows DPAPI / macOS Keychain / Linux `secret-tool` / `0600` `.vault.key` + redacted project export), upgraded to `protobuf-java` 4.33.0 & `grpc-java` 1.75.0 for Protobuf Editions (2023/2024) alongside full `proto2`/`proto3` compatibility, added global & per-environment HTTP CONNECT proxy support (`ProxyConfig` + `NettyGrpcChannelAdapter` `ProxyDetector`), and added `Ctrl+Shift+C` quick response copy + right-click field copy / save-to-environment `{{var}}`.
 
 ### Future Exploration
-- **Pure-JVM `.proto` Parser Option**: Optional fallback when `protoc` is absent on `PATH`.
-- **Workspace Encryption / OS Keychain Integration**: Encrypting sensitive `AuthProfile` and environment secret variables at rest.
+- **Optional Master-Password Vault Mode**: User-chosen passphrase KDF (Argon2/PBKDF2) as an alternative to transparent OS credential protection.
+- **Proto Source Docstrings in Form Tooltips**: Surfacing `SourceCodeInfo` comments from `.proto`/`.desc` schemas on `DynamicFormView` field hover.

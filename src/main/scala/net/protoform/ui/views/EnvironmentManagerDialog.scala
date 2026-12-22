@@ -7,6 +7,7 @@ import javafx.scene.layout._
 import javafx.stage.FileChooser
 import net.protoform.application.WorkspaceService
 import net.protoform.core.auth.AuthProfile
+import net.protoform.core.model.{ProxyConfig, ProxyMode}
 import net.protoform.core.workspace.EnvironmentConfig
 import net.protoform.ui.util.CustomDialogStage
 import org.kordamp.ikonli.feather.Feather
@@ -92,6 +93,52 @@ object EnvironmentManagerDialog {
     authCombo.getItems.addAll(authProfiles.map(_.name).asJava)
     authCombo.setValue(noProfileLabel)
 
+    val proxyInheritLabel = "[Inherit Global Proxy]"
+    val proxyDirectLabel = "Direct (No Proxy)"
+    val proxySystemLabel = "System (HTTP_PROXY)"
+    val proxyCustomLabel = "Custom HTTP Proxy"
+    val proxyModeCombo = new ComboBox[String]()
+    proxyModeCombo.setMaxWidth(Double.MaxValue)
+    proxyModeCombo.getItems.addAll(proxyInheritLabel, proxyDirectLabel, proxySystemLabel, proxyCustomLabel)
+    proxyModeCombo.setValue(proxyInheritLabel)
+
+    val proxyHostField = new TextField()
+    proxyHostField.setPromptText("proxy.corp.local")
+    HBox.setHgrow(proxyHostField, Priority.ALWAYS)
+    val proxyPortField = new TextField("8080")
+    proxyPortField.setPromptText("8080")
+    proxyPortField.setPrefWidth(72)
+    val proxyHostRow = new HBox(6, proxyHostField, new Label(":"), proxyPortField)
+    proxyHostRow.setAlignment(Pos.CENTER_LEFT)
+
+    val proxyUserField = new TextField()
+    proxyUserField.setPromptText("Optional username")
+    HBox.setHgrow(proxyUserField, Priority.ALWAYS)
+    val proxyPassField = new PasswordField()
+    proxyPassField.setPromptText("Optional password (encrypted)")
+    HBox.setHgrow(proxyPassField, Priority.ALWAYS)
+    val proxyAuthRow = new HBox(6, proxyUserField, proxyPassField)
+    proxyAuthRow.setAlignment(Pos.CENTER_LEFT)
+
+    val proxyNoProxyField = new TextField("localhost,127.0.0.1,::1")
+    proxyNoProxyField.setPromptText("localhost,127.0.0.1,::1,.internal")
+
+    val proxyHostLbl = new Label("Proxy Host / Port:")
+    val proxyAuthLbl = new Label("Proxy Auth:")
+    val proxyBypassLbl = new Label("No Proxy:")
+
+    def refreshProxyVisibility(): Unit = {
+      val isCustom = proxyModeCombo.getValue == proxyCustomLabel
+      val showBypass = isCustom || proxyModeCombo.getValue == proxySystemLabel
+      List(proxyHostLbl, proxyHostRow, proxyAuthLbl, proxyAuthRow).foreach { n =>
+        n.setVisible(isCustom); n.setManaged(isCustom)
+      }
+      List(proxyBypassLbl, proxyNoProxyField).foreach { n =>
+        n.setVisible(showBypass); n.setManaged(showBypass)
+      }
+    }
+    refreshProxyVisibility()
+
     val grid = new GridPane()
     grid.setHgap(12)
     grid.setVgap(8)
@@ -107,12 +154,16 @@ object EnvironmentManagerDialog {
     grid.addRow(5, new Label("Client Cert (mTLS):"), certRow)
     grid.addRow(6, new Label("Client Key (mTLS):"), keyRow)
     grid.addRow(7, new Label("Auth Profile:"), authCombo)
+    grid.addRow(8, new Label("Proxy:"), proxyModeCombo)
+    grid.addRow(9, proxyHostLbl, proxyHostRow)
+    grid.addRow(10, proxyAuthLbl, proxyAuthRow)
+    grid.addRow(11, proxyBypassLbl, proxyNoProxyField)
 
     // Variables Editor
     val varsContainer = new VBox(6)
     val addVarBtn = new Button("Add Variable", FontIcon.of(Feather.PLUS, 12))
     addVarBtn.getStyleClass.addAll("small", "subtle", "interactive-hand")
-    val varRows = ListBuffer.empty[(TextField, TextField, HBox)]
+    val varRows = ListBuffer.empty[(TextField, TextInputControl, CheckBox, HBox)]
 
     val varsCard = new VBox(
       8,
@@ -137,18 +188,58 @@ object EnvironmentManagerDialog {
     var suppressingUi = false
     var editingEnvId: Option[String] = None
 
-    def addVarRow(key: String, value: String): Unit = {
+    def addVarRow(key: String, value: String, isSecret: Boolean = false): Unit = {
       val kField = new TextField(key)
       kField.setPromptText("var_name")
-      kField.setPrefWidth(150)
-      val vField = new TextField(value)
-      vField.setPromptText("value")
-      HBox.setHgrow(vField, Priority.ALWAYS)
+      kField.setPrefWidth(140)
+
+      val plainField = new TextField(value)
+      plainField.setPromptText("value")
+      val secretField = new PasswordField()
+      secretField.setText(value)
+      secretField.setPromptText("secret value (encrypted at rest)")
+
+      val valueStack = new StackPane(plainField, secretField)
+      HBox.setHgrow(valueStack, Priority.ALWAYS)
+
+      def applySecretMask(secret: Boolean): Unit = {
+        plainField.setVisible(!secret); plainField.setManaged(!secret)
+        secretField.setVisible(secret); secretField.setManaged(secret)
+      }
+      applySecretMask(isSecret)
+
+      var syncingValue = false
+      plainField.textProperty().addListener { (_, _, v) =>
+        if (!syncingValue) {
+          syncingValue = true
+          secretField.setText(v)
+          syncingValue = false
+          if (!suppressingUi) commitCurrentEdits()
+        }
+      }
+      secretField.textProperty().addListener { (_, _, v) =>
+        if (!syncingValue) {
+          syncingValue = true
+          plainField.setText(v)
+          syncingValue = false
+          if (!suppressingUi) commitCurrentEdits()
+        }
+      }
+
+      val secretCb = new CheckBox("Secret")
+      secretCb.setSelected(isSecret)
+      secretCb.setTooltip(new Tooltip("Encrypt this variable at rest in workspace.json and redact on project export"))
+      secretCb.getStyleClass.add("interactive-hand")
+      secretCb.selectedProperty().addListener { (_, _, secret) =>
+        applySecretMask(secret)
+        if (!suppressingUi) commitCurrentEdits()
+      }
+
       val rmBtn = new Button("", FontIcon.of(Feather.X, 11))
       rmBtn.getStyleClass.addAll("small", "danger", "interactive-hand")
-      val row = new HBox(6, kField, new Label("="), vField, rmBtn)
+      val row = new HBox(6, kField, new Label("="), valueStack, secretCb, rmBtn)
       row.setAlignment(Pos.CENTER_LEFT)
-      val entry = (kField, vField, row)
+      val entry: (TextField, TextInputControl, CheckBox, HBox) = (kField, plainField, secretCb, row)
       varRows += entry
       varsContainer.getChildren.add(row)
       rmBtn.setOnAction { _ =>
@@ -157,7 +248,6 @@ object EnvironmentManagerDialog {
         commitCurrentEdits()
       }
       kField.textProperty().addListener((_, _, _) => if (!suppressingUi) commitCurrentEdits())
-      vField.textProperty().addListener((_, _, _) => if (!suppressingUi) commitCurrentEdits())
     }
 
     def commitCurrentEdits(): Unit = {
@@ -167,10 +257,33 @@ object EnvironmentManagerDialog {
           val profId = Option(authCombo.getValue)
             .filter(_ != noProfileLabel)
             .flatMap(name => authProfiles.find(_.name == name).map(_.id))
-          val varsMap = varRows.flatMap { case (k, v, _) =>
+          val varsMap = varRows.flatMap { case (k, v, _, _) =>
             val key = Option(k.getText).map(_.trim).getOrElse("")
             if (key.nonEmpty) Some(key -> Option(v.getText).getOrElse("")) else None
           }.toMap
+          val secretKeys = varRows.flatMap { case (k, _, cb, _) =>
+            val key = Option(k.getText).map(_.trim).getOrElse("")
+            if (key.nonEmpty && cb.isSelected) Some(key) else None
+          }.toSet
+          val proxyOverrideOpt: Option[ProxyConfig] = proxyModeCombo.getValue match {
+            case `proxyDirectLabel` => Some(ProxyConfig(mode = ProxyMode.Direct))
+            case `proxySystemLabel` =>
+              Some(ProxyConfig(
+                mode = ProxyMode.System,
+                noProxy = Option(proxyNoProxyField.getText).map(_.trim).getOrElse("")
+              ).normalized)
+            case `proxyCustomLabel` =>
+              val p = Option(proxyPortField.getText).flatMap(_.trim.toIntOption).filter(v => v > 0 && v <= 65535).getOrElse(8080)
+              Some(ProxyConfig(
+                mode = ProxyMode.Http,
+                host = Option(proxyHostField.getText).map(_.trim).getOrElse(""),
+                port = p,
+                username = Option(proxyUserField.getText).map(_.trim).filter(_.nonEmpty),
+                password = Option(proxyPassField.getText).filter(_.nonEmpty),
+                noProxy = Option(proxyNoProxyField.getText).map(_.trim).getOrElse("")
+              ).normalized)
+            case _ => None
+          }
           val updated = workingEnvs(idx).copy(
             name = Option(nameField.getText).map(_.trim).filter(_.nonEmpty).getOrElse("unnamed"),
             endpoint = Option(endpointField.getText).map(_.trim).getOrElse("localhost:50051"),
@@ -180,7 +293,9 @@ object EnvironmentManagerDialog {
             clientCertPath = Option(certField.getText).map(_.trim).filter(_.nonEmpty),
             clientKeyPath = Option(keyField.getText).map(_.trim).filter(_.nonEmpty),
             authProfileId = profId,
-            variables = varsMap
+            variables = varsMap,
+            secretVariableKeys = secretKeys,
+            proxyOverride = proxyOverrideOpt
           )
           workingEnvs.update(idx, updated)
           envListView.refresh()
@@ -206,9 +321,33 @@ object EnvironmentManagerDialog {
             keyField.setText(env.clientKeyPath.getOrElse(""))
             val profName = env.authProfileId.flatMap(id => authProfiles.find(_.id == id).map(_.name)).getOrElse(noProfileLabel)
             authCombo.setValue(profName)
+            env.proxyOverride match {
+              case None =>
+                proxyModeCombo.setValue(proxyInheritLabel)
+                proxyHostField.setText("")
+                proxyPortField.setText("8080")
+                proxyUserField.setText("")
+                proxyPassField.setText("")
+                proxyNoProxyField.setText("localhost,127.0.0.1,::1")
+              case Some(p) =>
+                val n = p.normalized
+                proxyModeCombo.setValue(n.mode match {
+                  case ProxyMode.Direct => proxyDirectLabel
+                  case ProxyMode.System => proxySystemLabel
+                  case ProxyMode.Http   => proxyCustomLabel
+                })
+                proxyHostField.setText(n.host)
+                proxyPortField.setText(n.port.toString)
+                proxyUserField.setText(n.username.getOrElse(""))
+                proxyPassField.setText(n.password.getOrElse(""))
+                proxyNoProxyField.setText(n.noProxy)
+            }
+            refreshProxyVisibility()
             varRows.clear()
             varsContainer.getChildren.clear()
-            env.variables.toList.sortBy(_._1).foreach { case (k, v) => addVarRow(k, v) }
+            env.variables.toList.sortBy(_._1).foreach { case (k, v) =>
+              addVarRow(k, v, env.secretVariableKeys.contains(k))
+            }
           case None =>
             editingEnvId = None
             editorScroll.setVisible(false)
@@ -233,12 +372,16 @@ object EnvironmentManagerDialog {
       loadIntoEditor(Option(selected))
     }
 
-    List(nameField, endpointField, caField, certField, keyField).foreach { tf =>
+    List(nameField, endpointField, caField, certField, keyField, proxyHostField, proxyPortField, proxyUserField, proxyPassField, proxyNoProxyField).foreach { tf =>
       tf.textProperty().addListener((_, _, _) => if (!suppressingUi) commitCurrentEdits())
     }
     tlsToggle.selectedProperty().addListener((_, _, _) => if (!suppressingUi) commitCurrentEdits())
     insecureToggle.selectedProperty().addListener((_, _, _) => if (!suppressingUi) commitCurrentEdits())
     authCombo.valueProperty().addListener((_, _, _) => if (!suppressingUi) commitCurrentEdits())
+    proxyModeCombo.valueProperty().addListener { (_, _, _) =>
+      refreshProxyVisibility()
+      if (!suppressingUi) commitCurrentEdits()
+    }
     addVarBtn.setOnAction(_ => addVarRow("", ""))
 
     addEnvBtn.setOnAction { _ =>

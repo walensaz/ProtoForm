@@ -33,6 +33,7 @@ class WireProtoSchemaAdapter(
 ) extends ProtoSourceParserPort {
 
   private val importRegex = """(?m)^\s*import\s+(?:public\s+|weak\s+)?"([^"]+)"\s*;""".r
+  private val editionRegex = """(?m)^\s*edition\s*=\s*"([^"]+)"\s*;""".r
 
   // Extract bundled google/protobuf/*.proto resources from protobuf-java so Wire can resolve
   // well-known types it doesn't ship internally (such as google/protobuf/field_mask.proto).
@@ -79,6 +80,18 @@ class WireProtoSchemaAdapter(
     val missingInclude = includeDirs.find(d => !Files.exists(d) || !Files.isDirectory(d))
     if (missingInclude.isDefined) {
       return Left(DomainError.SchemaParseError(missingInclude.get.toString, "Include directory does not exist."))
+    }
+
+    val editionFile = cleanFiles.flatMap { f =>
+      val content = try Files.readString(f, StandardCharsets.UTF_8) catch { case NonFatal(_) => "" }
+      editionRegex.findFirstMatchIn(content).map(m => (f, m.group(1)))
+    }.headOption
+    if (editionFile.isDefined) {
+      val (file, ed) = editionFile.get
+      return Left(DomainError.SchemaParseError(
+        file.toString,
+        s"File uses Protobuf edition '$ed'. Configure 'protoc' (v27+) in Settings to compile Protobuf Editions .proto files (or load a compiled .desc file / use Server Reflection)."
+      ))
     }
 
     try {

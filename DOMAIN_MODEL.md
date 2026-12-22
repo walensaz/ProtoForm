@@ -192,7 +192,7 @@ final case class ServiceSchema(
 - `Int32`/`UInt32`/`SInt32`/`Fixed32`/`SFixed32` → `0`; `Int64`/`UInt64`/`SInt64`/`Fixed64`/`SFixed64` → `0L`
 - `BoolType` → `false`; `StringType` / `BytesType` → `""`
 - `EnumType` → first value in `values` (typically tag `0`)
-- `Repeated` → `List.empty`; `MapType` → `Map.empty`; `MessageType` → nested defaults (cycle-guarded in `FormSchemaService` with visited set and max depth 8; `oneof` groups populate at most one field).
+- `Repeated` → `List.empty`; `MapType` → `Map.empty`; `isOptional` (explicit-presence fields: proto2 `optional`, `proto3 optional`, singular `MessageType`/well-known types) and `oneof` groups → omitted (`None`/unset) by default (cycle-guarded in `FormSchemaService` with visited set and max depth 8 for non-optional/required nested messages).
 
 ---
 
