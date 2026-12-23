@@ -68,7 +68,23 @@ jobs:
           java-version: "25"
           cache: sbt
       - uses: sbt/setup-sbt@v1
+      - name: Configure Maven Central GCS mirror for sbt
+        shell: pwsh
+        run: |
+          $sbtDir = Join-Path $env:USERPROFILE ".sbt"
+          New-Item -ItemType Directory -Force -Path $sbtDir | Out-Null
+          $repoFile = Join-Path $sbtDir "repositories"
+          @"
+          [repositories]
+            local
+            gcs-maven-central: https://maven-central.storage-download.googleapis.com/maven2
+            maven-central: https://repo1.maven.org/maven2
+            sbt-maven-releases: https://repo.scala-sbt.org/scalasbt/maven-releases
+            typesafe-ivy-releases: https://repo.typesafe.com/typesafe/ivy-releases/, [organization]/[module]/(scala_[scalaVersion]/)(sbt_[sbtVersion]/)[revision]/[type]s/[artifact](-[classifier]).[ext]
+          "@ | Set-Content -Path $repoFile -Encoding ascii
+          "SBT_OPTS=-Dsbt.override.build.repos=true -Dsbt.repository.config=$repoFile" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Resolve dependencies (with retry)
+        timeout-minutes: 10
         shell: pwsh
         run: |
           for ($i = 1; $i -le 3; $i++) {
@@ -133,7 +149,20 @@ jobs:
           java-version: "25"
           cache: sbt
       - uses: sbt/setup-sbt@v1
+      - name: Configure Maven Central GCS mirror for sbt
+        run: |
+          mkdir -p "$HOME/.sbt"
+          cat > "$HOME/.sbt/repositories" <<'EOF'
+          [repositories]
+            local
+            gcs-maven-central: https://maven-central.storage-download.googleapis.com/maven2
+            maven-central: https://repo1.maven.org/maven2
+            sbt-maven-releases: https://repo.scala-sbt.org/scalasbt/maven-releases
+            typesafe-ivy-releases: https://repo.typesafe.com/typesafe/ivy-releases/, [organization]/[module]/(scala_[scalaVersion]/)(sbt_[sbtVersion]/)[revision]/[type]s/[artifact](-[classifier]).[ext]
+          EOF
+          echo "SBT_OPTS=-Dsbt.override.build.repos=true -Dsbt.repository.config=$HOME/.sbt/repositories" >> "$GITHUB_ENV"
       - name: Resolve dependencies (with retry)
+        timeout-minutes: 10
         run: |
           for i in 1 2 3; do
             sbt update && break
@@ -183,7 +212,20 @@ jobs:
           java-version: "25"
           cache: sbt
       - uses: sbt/setup-sbt@v1
+      - name: Configure Maven Central GCS mirror for sbt
+        run: |
+          mkdir -p "$HOME/.sbt"
+          cat > "$HOME/.sbt/repositories" <<'EOF'
+          [repositories]
+            local
+            gcs-maven-central: https://maven-central.storage-download.googleapis.com/maven2
+            maven-central: https://repo1.maven.org/maven2
+            sbt-maven-releases: https://repo.scala-sbt.org/scalasbt/maven-releases
+            typesafe-ivy-releases: https://repo.typesafe.com/typesafe/ivy-releases/, [organization]/[module]/(scala_[scalaVersion]/)(sbt_[sbtVersion]/)[revision]/[type]s/[artifact](-[classifier]).[ext]
+          EOF
+          echo "SBT_OPTS=-Dsbt.override.build.repos=true -Dsbt.repository.config=$HOME/.sbt/repositories" >> "$GITHUB_ENV"
       - name: Resolve dependencies (with retry)
+        timeout-minutes: 10
         run: |
           for i in 1 2 3; do
             sbt update && break
